@@ -43,7 +43,7 @@ api_url = "https://your-lavatools.example.com/api/pulselink"
 anonymous_token_url = "https://your-lavatools.example.com/api/spotify/token"
 
 [plugins.cantussrc.deezer]
-arl = ""
+arl = ""    
 master_decryption_key = ""
 formats = ["MP3_128", "MP3_64"]
 

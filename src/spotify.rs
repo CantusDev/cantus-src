@@ -38,11 +38,12 @@ impl SpotifyState {
     async fn access_token(&self, http: &reqwest::Client) -> Result<String, String> {
         let now_ms = SystemTime::now()
             .duration_since(UNIX_EPOCH)
-            .map(|d| d.as_millis() as u64)
-            .unwrap_or(0);
+            .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
         let mut guard = self.cache.lock().await;
         if !guard.0.is_empty() && now_ms + 5000 < guard.1 {
-            return Ok(guard.0.clone());
+            let tok = guard.0.clone();
+            drop(guard);
+            return Ok(tok);
         }
 
         let resp: Value = http
@@ -63,6 +64,7 @@ impl SpotifyState {
             .as_u64()
             .unwrap_or(now_ms + 300_000);
         *guard = (token.clone(), exp);
+        drop(guard);
         Ok(token)
     }
 }
@@ -292,7 +294,7 @@ mod tests {
             "id": "3dPtXHP0oXQ4HCWHsOA9js",
             "title": "夜に駆ける",
             "artists": ["YOASOBI"],
-            "duration": 261013,
+            "duration": 261_013,
             "artwork": "https://i.scdn.co/image/test",
             "isrc": "JPP301900716"
         });

@@ -35,8 +35,7 @@ impl AppleMusicState {
     async fn get_token(&self, http: &reqwest::Client) -> Result<(String, String), String> {
         let now_s = SystemTime::now()
             .duration_since(UNIX_EPOCH)
-            .map(|d| d.as_secs())
-            .unwrap_or(0);
+            .map_or(0, |d| d.as_secs());
         {
             let guard = self.token_cache.lock().await;
             if let Some((tok, origin, exp)) = guard.as_ref()
@@ -83,7 +82,11 @@ fn extract_index_script(html: &str) -> Option<&str> {
         let candidate = &rest[pos..];
         if let Some(end) = candidate.find('"') {
             let path = &candidate[..end];
-            if path.ends_with(".js") {
+            if path
+                .rsplit('.')
+                .next()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("js"))
+            {
                 return Some(path);
             }
         }
@@ -92,7 +95,7 @@ fn extract_index_script(html: &str) -> Option<&str> {
     None
 }
 
-fn is_jwt_char(b: u8) -> bool {
+const fn is_jwt_char(b: u8) -> bool {
     b.is_ascii_alphanumeric() || b == b'-' || b == b'_' || b == b'.'
 }
 
@@ -145,11 +148,13 @@ fn parse_url(identifier: &str, default_cc: &str) -> Option<(String, &'static str
     };
     let parts: Vec<&str> = path_only.split('/').filter(|s| !s.is_empty()).collect();
     // Format: /{cc}/{type}/{slug?}/{id} or /{type}/{slug?}/{id}
-    let (cc, kind, id) = match parts.as_slice() {
-        [cc, k, _, id, ..] if cc.len() == 2 => ((*cc).to_string(), *k, (*id).to_string()),
-        [cc, k, id, ..] if cc.len() == 2 => ((*cc).to_string(), *k, (*id).to_string()),
-        [k, _, id, ..] => (default_cc.to_string(), *k, (*id).to_string()),
-        [k, id, ..] => (default_cc.to_string(), *k, (*id).to_string()),
+    let (cc, slice) = if parts.first().is_some_and(|s| s.len() == 2) {
+        (parts[0].to_string(), &parts[1..])
+    } else {
+        (default_cc.to_string(), parts.as_slice())
+    };
+    let (kind, id) = match slice {
+        [k, _, id, ..] | [k, id] => (*k, (*id).to_string()),
         _ => return None,
     };
 
@@ -175,7 +180,29 @@ fn format_artwork(art: &Value) -> Option<String> {
     let url = art["url"].as_str()?;
     let w = art["width"].as_u64().unwrap_or(1000).to_string();
     let h = art["height"].as_u64().unwrap_or(1000).to_string();
-    Some(url.replace("{w}", &w).replace("{h}", &h))
+    let mut out = String::with_capacity(url.len());
+    let mut rest = url;
+    while let Some(pos) = rest.find('{') {
+        out.push_str(&rest[..pos]);
+        let after = &rest[pos + 1..];
+        if let Some(end) = after.find('}') {
+            match &after[..end] {
+                "w" => out.push_str(&w),
+                "h" => out.push_str(&h),
+                other => {
+                    out.push('{');
+                    out.push_str(other);
+                    out.push('}');
+                }
+            }
+            rest = &after[end + 1..];
+        } else {
+            out.push('{');
+            rest = after;
+        }
+    }
+    out.push_str(rest);
+    Some(out)
 }
 
 fn map_track(item: &Value) -> Value {
@@ -279,7 +306,7 @@ pub async fn load_item(
 
     let resp = fetch_api(http, state, &url).await?;
     let data = &resp["data"];
-    if data.as_array().is_none_or(|a| a.is_empty()) {
+    if data.as_array().is_none_or(Vec::is_empty) {
         return Ok(json!({ "loadType": "empty", "data": {} }));
     }
 

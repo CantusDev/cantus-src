@@ -116,67 +116,81 @@ fn map_track(t: &Value) -> Value {
     })
 }
 
-pub async fn load_item(http: &reqwest::Client, identifier: &str) -> Result<Value, String> {
+async fn load_prefix(http: &reqwest::Client, identifier: &str) -> Option<Result<Value, String>> {
     if let Some(query) = identifier.strip_prefix("dzsearch:") {
-        let resp: Value = http
-            .get(format!("{API_BASE}/search"))
-            .query(&[("q", query.trim())])
-            .send()
-            .await
-            .map_err(|e| e.to_string())?
-            .json()
-            .await
-            .map_err(|e| e.to_string())?;
-        let tracks: Vec<Value> = resp["data"]
-            .as_array()
-            .map(|arr| arr.iter().map(map_track).collect())
-            .unwrap_or_default();
-        if tracks.is_empty() {
-            return Ok(json!({ "loadType": "empty", "data": {} }));
-        }
-        return Ok(json!({ "loadType": "search", "data": tracks }));
+        return Some(async {
+            let resp: Value = http
+                .get(format!("{API_BASE}/search"))
+                .query(&[("q", query.trim())])
+                .send()
+                .await
+                .map_err(|e| e.to_string())?
+                .json()
+                .await
+                .map_err(|e| e.to_string())?;
+            let tracks: Vec<Value> = resp["data"]
+                .as_array()
+                .map(|arr| arr.iter().map(map_track).collect())
+                .unwrap_or_default();
+            if tracks.is_empty() {
+                return Ok(json!({ "loadType": "empty", "data": {} }));
+            }
+            Ok(json!({ "loadType": "search", "data": tracks }))
+        }.await);
     }
 
     if let Some(isrc) = identifier.strip_prefix("dzisrc:") {
-        let resp: Value = http
-            .get(format!("{API_BASE}/track/isrc:{}", isrc.trim()))
-            .send()
-            .await
-            .map_err(|e| e.to_string())?
-            .json()
-            .await
-            .map_err(|e| e.to_string())?;
-        if resp.get("error").is_some() {
-            return Ok(json!({ "loadType": "empty", "data": {} }));
-        }
-        return Ok(json!({ "loadType": "track", "data": map_track(&resp) }));
+        return Some(async {
+            let resp: Value = http
+                .get(format!("{API_BASE}/track/isrc:{}", isrc.trim()))
+                .send()
+                .await
+                .map_err(|e| e.to_string())?
+                .json()
+                .await
+                .map_err(|e| e.to_string())?;
+            if resp.get("error").is_some() {
+                return Ok(json!({ "loadType": "empty", "data": {} }));
+            }
+            Ok(json!({ "loadType": "track", "data": map_track(&resp) }))
+        }.await);
     }
 
     if let Some(rec) = identifier.strip_prefix("dzrec:") {
-        let artist_id = rec.trim().strip_prefix("artist=").unwrap_or(rec.trim());
-        let resp: Value = http
-            .get(format!("{API_BASE}/artist/{artist_id}/radio"))
-            .send()
-            .await
-            .map_err(|e| e.to_string())?
-            .json()
-            .await
-            .map_err(|e| e.to_string())?;
-        let tracks: Vec<Value> = resp["data"]
-            .as_array()
-            .map(|arr| arr.iter().map(map_track).collect())
-            .unwrap_or_default();
-        if tracks.is_empty() {
-            return Ok(json!({ "loadType": "empty", "data": {} }));
-        }
-        return Ok(json!({
-            "loadType": "playlist",
-            "data": {
-                "info": { "name": "Deezer Recommendations", "selectedTrack": -1 },
-                "pluginInfo": {},
-                "tracks": tracks
+        return Some(async {
+            let artist_id = rec.trim().strip_prefix("artist=").unwrap_or_else(|| rec.trim());
+            let resp: Value = http
+                .get(format!("{API_BASE}/artist/{artist_id}/radio"))
+                .send()
+                .await
+                .map_err(|e| e.to_string())?
+                .json()
+                .await
+                .map_err(|e| e.to_string())?;
+            let tracks: Vec<Value> = resp["data"]
+                .as_array()
+                .map(|arr| arr.iter().map(map_track).collect())
+                .unwrap_or_default();
+            if tracks.is_empty() {
+                return Ok(json!({ "loadType": "empty", "data": {} }));
             }
-        }));
+            Ok(json!({
+                "loadType": "playlist",
+                "data": {
+                    "info": { "name": "Deezer Recommendations", "selectedTrack": -1 },
+                    "pluginInfo": {},
+                    "tracks": tracks
+                }
+            }))
+        }.await);
+    }
+
+    None
+}
+
+pub async fn load_item(http: &reqwest::Client, identifier: &str) -> Result<Value, String> {
+    if let Some(res) = load_prefix(http, identifier).await {
+        return res;
     }
 
     let resolved = if identifier.contains("deezer.page.link/") {
@@ -270,7 +284,7 @@ pub fn decrypt_deezer_stream(encrypted: &[u8], key: &[u8; 16]) -> Result<Vec<u8>
         if idx % 3 == 0 && chunk.len() == CHUNK_SIZE {
             let mut dec = cbc::Decryptor::<Blowfish>::new_from_slices(key, &BLOWFISH_IV)
                 .map_err(|e| format!("blowfish init failed: {e}"))?;
-            for block in chunk.chunks_exact_mut(8) {
+            for block in chunk.as_chunks_mut::<8>().0 {
                 dec.decrypt_block_mut(block.into());
             }
         }
@@ -284,8 +298,7 @@ async fn get_deezer_session(
 ) -> Result<(reqwest::Client, String, String), String> {
     let now_s = SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0);
+        .map_or(0, |d| d.as_secs());
     {
         let guard = state.session_cache.lock().await;
         if let Some((client, api_token, license_token, exp)) = guard.as_ref()
@@ -325,6 +338,7 @@ async fn get_deezer_session(
 
     let mut guard = state.session_cache.lock().await;
     *guard = Some((client.clone(), api_token.clone(), license_token.clone(), now_s + 3600));
+    drop(guard);
     Ok((client, api_token, license_token))
 }
 
@@ -446,7 +460,7 @@ mod tests {
         let mut encrypted = plain.clone();
         // Only chunk 0 (idx % 3 == 0 && len == 2048) is encrypted.
         let mut enc = cbc::Encryptor::<Blowfish>::new_from_slices(&key, &BLOWFISH_IV).unwrap();
-        for block in encrypted[..CHUNK_SIZE].chunks_exact_mut(8) {
+        for block in encrypted[..CHUNK_SIZE].as_chunks_mut::<8>().0 {
             enc.encrypt_block_mut(block.into());
         }
         assert_ne!(encrypted[..CHUNK_SIZE], plain[..CHUNK_SIZE]);
