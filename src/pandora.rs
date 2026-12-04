@@ -102,40 +102,71 @@ pub async fn load_item(
     state: &PandoraState,
     identifier: &str,
 ) -> Result<Value, String> {
-    let Some(query) = identifier.strip_prefix("pdsearch:") else {
+    if let Some(query) = identifier.strip_prefix("pdsearch:") {
+        let (auth, csrf) = state.ensure_auth(http).await?;
+        let payload = json!({
+            "query": query.trim(),
+            "types": ["TR"],
+            "listener": Value::Null,
+            "start": 0,
+            "count": 10,
+            "annotate": true,
+            "searchTime": 0,
+            "annotationRecipe": "CLASS_OF_2019"
+        });
+        let resp: Value = http
+            .post("https://www.pandora.com/api/v3/sod/search")
+            .header("Cookie", format!("csrftoken={csrf}"))
+            .header("X-CsrfToken", &csrf)
+            .header("X-AuthToken", &auth)
+            .json(&payload)
+            .send()
+            .await
+            .map_err(|e| e.to_string())?
+            .json()
+            .await
+            .map_err(|e| e.to_string())?;
+        let tracks: Vec<Value> = resp["annotations"]
+            .as_object()
+            .map(|map| map.values().filter_map(map_track).collect())
+            .unwrap_or_default();
+        if tracks.is_empty() {
+            return Ok(json!({ "loadType": "empty", "data": {} }));
+        }
+        return Ok(json!({ "loadType": "search", "data": tracks }));
+    }
+
+    let Some(after) = identifier.split("pandora.com/").nth(1) else {
         return Ok(Value::Null);
     };
+    let pandora_id = after
+        .split('?')
+        .next()
+        .unwrap_or(after)
+        .split('/')
+        .rfind(|s| !s.is_empty())
+        .unwrap_or("");
+    if !pandora_id.starts_with("TR:") {
+        return Ok(Value::Null);
+    }
+
     let (auth, csrf) = state.ensure_auth(http).await?;
-    let payload = json!({
-        "query": query.trim(),
-        "types": ["TR"],
-        "listener": Value::Null,
-        "start": 0,
-        "count": 10,
-        "annotate": true,
-        "searchTime": 0,
-        "annotationRecipe": "CLASS_OF_2019"
-    });
     let resp: Value = http
-        .post("https://www.pandora.com/api/v3/sod/search")
+        .post("https://www.pandora.com/api/v1/aesop/getDetails")
         .header("Cookie", format!("csrftoken={csrf}"))
         .header("X-CsrfToken", &csrf)
         .header("X-AuthToken", &auth)
-        .json(&payload)
+        .json(&json!({ "catalogVersion": 4, "pandoraId": pandora_id }))
         .send()
         .await
         .map_err(|e| e.to_string())?
         .json()
         .await
         .map_err(|e| e.to_string())?;
-    let tracks: Vec<Value> = resp["annotations"]
-        .as_object()
-        .map(|map| map.values().filter_map(map_track).collect())
-        .unwrap_or_default();
-    if tracks.is_empty() {
+    let Some(track) = map_track(&resp["annotations"][pandora_id]) else {
         return Ok(json!({ "loadType": "empty", "data": {} }));
-    }
-    Ok(json!({ "loadType": "search", "data": tracks }))
+    };
+    Ok(json!({ "loadType": "track", "data": track }))
 }
 
 #[cfg(test)]
