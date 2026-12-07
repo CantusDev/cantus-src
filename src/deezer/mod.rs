@@ -136,7 +136,7 @@ async fn load_prefix(http: &reqwest::Client, identifier: &str) -> Option<Result<
     if let Some(isrc) = identifier.strip_prefix("dzisrc:") {
         return Some(async {
             let resp: Value = http
-                .get(format!("{API_BASE}/track/isrc:{}", isrc.trim()))
+                .get(format!("{API_BASE}/track/isrc:{}", isrc.trim().trim_matches('"')))
                 .send()
                 .await
                 .map_err(|e| e.to_string())?
