@@ -1,14 +1,22 @@
 mod applemusic;
 mod audiomack;
+mod clypit;
 mod deezer;
 mod dispatch;
 mod flowerytts;
 mod gaana;
+mod getyarn;
 mod jiosaavn;
 mod lyrics;
+mod mixcloud;
+mod ocremix;
 mod pandora;
+mod pixeldrain;
 mod qobuz;
+mod reddit;
+mod soundgasm;
 mod spotify;
+mod tiktok;
 mod tidal;
 mod vkmusic;
 mod yandexmusic;
@@ -62,6 +70,14 @@ async fn main() {
                     "audiomack",
                     "gaana",
                     "pandora",
+                    "reddit",
+                    "mixcloud",
+                    "clypit",
+                    "soundgasm",
+                    "pixeldrain",
+                    "getyarn",
+                    "ocremix",
+                    "tiktok",
                 ];
                 if owned.ytdlp.enabled {
                     source_names.push("youtube");

@@ -1,11 +1,19 @@
 use crate::applemusic::{self, AppleMusicState};
 use crate::audiomack;
+use crate::clypit;
 use crate::deezer::{self, DeezerState};
 use crate::flowerytts::{self, FloweryTtsState};
 use crate::gaana::{self, GaanaState};
+use crate::getyarn;
 use crate::jiosaavn::{self, JioSaavnState};
+use crate::mixcloud;
+use crate::ocremix;
 use crate::pandora::{self, PandoraState};
+use crate::pixeldrain;
 use crate::qobuz::{self, QobuzState};
+use crate::reddit;
+use crate::soundgasm;
+use crate::tiktok;
 use crate::spotify::{self, SpotifyState};
 use crate::tidal::{self, TidalState};
 use crate::vkmusic::{self, VkMusicState};
@@ -138,6 +146,14 @@ pub async fn handle_load_item(
     s: &Sources<'_>,
     id: &str,
 ) -> Result<Value, String> {
+    if reddit::can_handle(id) { return reddit::load_item(http, id).await; }
+    if tiktok::can_handle(id) { return tiktok::load_item(http, id).await; }
+    if mixcloud::can_handle(id) { return mixcloud::load_item(http, id).await; }
+    if clypit::can_handle(id) { return clypit::load_item(http, id).await; }
+    if soundgasm::can_handle(id) { return soundgasm::load_item(http, id).await; }
+    if pixeldrain::can_handle(id) { return pixeldrain::load_item(http, id).await; }
+    if getyarn::can_handle(id) { return getyarn::load_item(http, id).await; }
+    if ocremix::can_handle(id) { return ocremix::load_item(http, id).await; }
     if deezer::can_handle(id) {
         return deezer::load_item(http, id).await;
     }
@@ -255,6 +271,14 @@ pub async fn handle_open_stream(
         return ytdlp::open_stream(yt, id).await;
     }
     let source_name = params["sourceName"].as_str().unwrap_or("");
+    if source_name == "reddit" || reddit::can_handle(id) || reddit::can_handle(uri) { return reddit::open_stream(http, id).await; }
+    if source_name == "tiktok" || tiktok::can_handle(id) || tiktok::can_handle(uri) { return tiktok::open_stream(http, id).await; }
+    if source_name == "mixcloud" || mixcloud::can_handle(uri) { return mixcloud::open_stream(http, id).await; }
+    if source_name == "clypit" || uri.contains("clyp.it/") { return clypit::open_stream(http, id).await; }
+    if source_name == "soundgasm" || uri.contains("soundgasm.net/") { return soundgasm::open_stream(http, id).await; }
+    if source_name == "pixeldrain" || uri.contains("pixeldrain.com/") { return pixeldrain::open_stream(http, id).await; }
+    if source_name == "getyarn" || uri.contains("getyarn.io/") { return getyarn::open_stream(http, id).await; }
+    if source_name == "ocremix" || uri.contains("ocremix.org/") { return ocremix::open_stream(http, id).await; }
     let is_deezer = source_name == "deezer"
         || uri.contains("deezer.com")
         || (source_name.is_empty() && uri.is_empty() && id.chars().all(|c| c.is_ascii_digit()));
@@ -275,7 +299,20 @@ pub async fn handle_open_stream(
             Ok(json!({ "mirror": q }))
         };
     }
+
+    // Apple Music/Tidal/Pandora/Spotify have no direct playable URL here; mirror them.
+    let mirror_only = matches!(source_name, "applemusic" | "tidal" | "pandora" | "spotify")
+        || applemusic::can_handle(id)
+        || applemusic::can_handle(uri);
     let q = mirror_queries(providers, params, false);
+    if mirror_only {
+        return if q.is_empty() {
+            Err(format!("no direct stream or mirror providers configured for {source_name}:{id}"))
+        } else {
+            Ok(json!({ "mirror": q }))
+        };
+    }
+
     if q.is_empty() {
         spotify::open_stream(http, s.spotify.ok_or("spotify not initialized")?, id).await
     } else {
