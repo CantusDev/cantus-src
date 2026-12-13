@@ -54,7 +54,10 @@ impl SpotifyState {
             .json()
             .await
             .map_err(|e| e.to_string())?;
-        let token_obj = resp.get("access").filter(|v| v.is_object()).unwrap_or(&resp);
+        let token_obj = resp
+            .get("access")
+            .filter(|v| v.is_object())
+            .unwrap_or(&resp);
         let token = token_obj["accessToken"]
             .as_str()
             .filter(|s| !s.is_empty())
@@ -154,35 +157,45 @@ fn map_spotify_api_track(t: &Value) -> Value {
     })
 }
 
+async fn search_item(
+    http: &reqwest::Client,
+    state: &SpotifyState,
+    query: &str,
+) -> Result<Value, String> {
+    let resp: Value = http
+        .get(format!("{}/api/search", state.api_url))
+        .query(&[("q", query.trim())])
+        .send()
+        .await
+        .map_err(|e| e.to_string())?
+        .json()
+        .await
+        .map_err(|e| e.to_string())?;
+    let tracks: Vec<Value> = resp["items"]
+        .as_array()
+        .map_or_default(|arr| arr.iter().map(map_pulselink_item).collect());
+    if tracks.is_empty() {
+        return Ok(json!({ "loadType": "empty", "data": {} }));
+    }
+    Ok(json!({ "loadType": "search", "data": tracks }))
+}
+
 pub async fn load_item(
     http: &reqwest::Client,
     state: &SpotifyState,
     identifier: &str,
 ) -> Result<Value, String> {
     if let Some(query) = identifier.strip_prefix("spsearch:") {
-        let resp: Value = http
-            .get(format!("{}/api/search", state.api_url))
-            .query(&[("q", query.trim())])
-            .send()
-            .await
-            .map_err(|e| e.to_string())?
-            .json()
-            .await
-            .map_err(|e| e.to_string())?;
-        let tracks: Vec<Value> = resp["items"]
-            .as_array()
-            .map(|arr| arr.iter().map(map_pulselink_item).collect())
-            .unwrap_or_default();
-        if tracks.is_empty() {
-            return Ok(json!({ "loadType": "empty", "data": {} }));
-        }
-        return Ok(json!({ "loadType": "search", "data": tracks }));
+        return search_item(http, state, query).await;
     }
 
     if let Some(query) = identifier.strip_prefix("sprec:") {
         let token = state.access_token(http).await?;
         let resp: Value = http
-            .get(format!("{SPOTIFY_API_BASE}/recommendations?{}", query.trim()))
+            .get(format!(
+                "{SPOTIFY_API_BASE}/recommendations?{}",
+                query.trim()
+            ))
             .bearer_auth(&token)
             .send()
             .await
@@ -197,8 +210,7 @@ pub async fn load_item(
         }
         let tracks: Vec<Value> = resp["tracks"]
             .as_array()
-            .map(|arr| arr.iter().map(map_spotify_api_track).collect())
-            .unwrap_or_default();
+            .map_or_default(|arr| arr.iter().map(map_spotify_api_track).collect());
         if tracks.is_empty() {
             return Ok(json!({ "loadType": "empty", "data": {} }));
         }
@@ -217,7 +229,11 @@ pub async fn load_item(
             .redirect(reqwest::redirect::Policy::none())
             .build()
             .map_err(|e| e.to_string())?;
-        let resp = no_redir.head(identifier).send().await.map_err(|e| e.to_string())?;
+        let resp = no_redir
+            .head(identifier)
+            .send()
+            .await
+            .map_err(|e| e.to_string())?;
         resp.headers()
             .get("location")
             .and_then(|v| v.to_str().ok())
@@ -243,8 +259,7 @@ pub async fn load_item(
 
     let tracks: Vec<Value> = resp["items"]
         .as_array()
-        .map(|arr| arr.iter().map(map_pulselink_item).collect())
-        .unwrap_or_default();
+        .map_or_default(|arr| arr.iter().map(map_pulselink_item).collect());
     if tracks.is_empty() {
         return Ok(json!({ "loadType": "empty", "data": {} }));
     }

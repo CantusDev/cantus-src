@@ -41,7 +41,10 @@ fn parse_url(identifier: &str) -> Option<(&'static str, String)> {
     let after = identifier.split("qobuz.com/").nth(1)?;
     let path = after.split('?').next().unwrap_or(after);
     let mut parts: Vec<&str> = path.split('/').filter(|s| !s.is_empty()).collect();
-    if parts.first().is_some_and(|p| p.len() == 5 && p.contains('-')) {
+    if parts
+        .first()
+        .is_some_and(|p| p.len() == 5 && p.contains('-'))
+    {
         parts.remove(0);
     }
     let kind = match *parts.first()? {
@@ -107,16 +110,15 @@ pub async fn load_item(
     identifier: &str,
 ) -> Result<Value, String> {
     if let Some(query) = identifier.strip_prefix("qbsearch:") {
-        let mut url = reqwest::Url::parse(&format!("{API_URL}/track/search"))
-            .map_err(|e| e.to_string())?;
+        let mut url =
+            reqwest::Url::parse(&format!("{API_URL}/track/search")).map_err(|e| e.to_string())?;
         url.query_pairs_mut()
             .append_pair("query", query.trim())
             .append_pair("limit", "20");
         let resp = get_json(http, state, url.as_str()).await?;
         let tracks: Vec<Value> = resp["tracks"]["items"]
             .as_array()
-            .map(|arr| arr.iter().map(map_track).collect())
-            .unwrap_or_default();
+            .map_or_default(|arr| arr.iter().map(map_track).collect());
         if tracks.is_empty() {
             return Ok(json!({ "loadType": "empty", "data": {} }));
         }
@@ -124,8 +126,8 @@ pub async fn load_item(
     }
 
     if let Some(isrc) = identifier.strip_prefix("qbisrc:") {
-        let mut url = reqwest::Url::parse(&format!("{API_URL}/track/search"))
-            .map_err(|e| e.to_string())?;
+        let mut url =
+            reqwest::Url::parse(&format!("{API_URL}/track/search")).map_err(|e| e.to_string())?;
         url.query_pairs_mut()
             .append_pair("query", isrc.trim())
             .append_pair("limit", "1");
@@ -155,8 +157,7 @@ pub async fn load_item(
     }
     let tracks: Vec<Value> = resp["tracks"]["items"]
         .as_array()
-        .map(|arr| arr.iter().map(map_track).collect())
-        .unwrap_or_default();
+        .map_or_default(|arr| arr.iter().map(map_track).collect());
     if tracks.is_empty() {
         return Ok(json!({ "loadType": "empty", "data": {} }));
     }

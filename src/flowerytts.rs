@@ -18,12 +18,11 @@ impl FloweryTtsState {
         Self {
             voice: cfg["voice"].as_str().map(str::to_string),
             translate: cfg["translate"].as_bool().unwrap_or(false),
-            silence: u32::try_from(cfg["silence"].as_u64().unwrap_or(0)).unwrap_or(10_000).min(10_000),
+            silence: u32::try_from(cfg["silence"].as_u64().unwrap_or(0))
+                .unwrap_or(10_000)
+                .min(10_000),
             speed: cfg["speed"].as_f64().unwrap_or(1.0).clamp(0.5, 10.0),
-            audio_format: cfg["audioFormat"]
-                .as_str()
-                .unwrap_or("mp3")
-                .to_string(),
+            audio_format: cfg["audioFormat"].as_str().unwrap_or("mp3").to_string(),
         }
     }
 }

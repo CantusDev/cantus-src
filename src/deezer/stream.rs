@@ -44,13 +44,15 @@ pub fn decrypt_deezer_stream(encrypted: &[u8], key: &[u8; 16]) -> Result<Vec<u8>
 async fn get_deezer_session(
     state: &DeezerState,
     arl: &str,
+    address: Option<std::net::IpAddr>,
 ) -> Result<(reqwest::Client, String, String), String> {
     let now_s = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_secs());
     {
         let guard = state.session_cache.lock().await;
-        if let Some((client, api_token, license_token, exp)) = guard.as_ref()
+        if let Some((cached_address, client, api_token, license_token, exp)) = guard.as_ref()
+            && *cached_address == address
             && now_s < *exp
         {
             return Ok((client.clone(), api_token.clone(), license_token.clone()));
@@ -59,11 +61,15 @@ async fn get_deezer_session(
 
     let jar = Arc::new(Jar::default());
     let deezer_url = "https://www.deezer.com".parse::<reqwest::Url>().unwrap();
-    jar.add_cookie_str(&format!("arl={arl}; Domain=.deezer.com; Path=/"), &deezer_url);
-    let client = reqwest::Client::builder()
-        .cookie_provider(jar)
-        .build()
-        .map_err(|e| e.to_string())?;
+    jar.add_cookie_str(
+        &format!("arl={arl}; Domain=.deezer.com; Path=/"),
+        &deezer_url,
+    );
+    let mut builder = reqwest::Client::builder().cookie_provider(jar);
+    if let Some(address) = address {
+        builder = builder.local_address(address);
+    }
+    let client = builder.build().map_err(|e| e.to_string())?;
 
     let user_data: Value = client
         .get(format!(
@@ -86,7 +92,13 @@ async fn get_deezer_session(
         .to_string();
 
     let mut guard = state.session_cache.lock().await;
-    *guard = Some((client.clone(), api_token.clone(), license_token.clone(), now_s + 3600));
+    *guard = Some((
+        address,
+        client.clone(),
+        api_token.clone(),
+        license_token.clone(),
+        now_s + 3600,
+    ));
     drop(guard);
     Ok((client, api_token, license_token))
 }
@@ -96,8 +108,9 @@ async fn open_full_stream(
     arl: &str,
     master_key: &str,
     identifier: &str,
+    address: Option<std::net::IpAddr>,
 ) -> Result<Value, String> {
-    let (client, api_token, license_token) = get_deezer_session(state, arl).await?;
+    let (client, api_token, license_token) = get_deezer_session(state, arl, address).await?;
 
     let song_data: Value = client
         .post(format!(
@@ -164,9 +177,10 @@ pub async fn open_stream(
     http: &reqwest::Client,
     state: &DeezerState,
     identifier: &str,
+    address: Option<std::net::IpAddr>,
 ) -> Result<Value, String> {
     if let (Some(arl), Some(mk)) = (&state.arl, &state.master_decryption_key) {
-        return open_full_stream(state, arl, mk, identifier).await;
+        return open_full_stream(state, arl, mk, identifier, address).await;
     }
 
     let resp: Value = http

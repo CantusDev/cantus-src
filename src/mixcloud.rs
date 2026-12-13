@@ -20,28 +20,61 @@ fn parse_slug(url: &str) -> Option<(String, String)> {
 }
 
 pub async fn load_item(http: &reqwest::Client, identifier: &str) -> Result<Value, String> {
-    let Some((username, slug)) = parse_slug(identifier) else { return Ok(Value::Null); };
+    let Some((username, slug)) = parse_slug(identifier) else {
+        return Ok(Value::Null);
+    };
     let body = json!({
         "query": QUERY,
         "variables": { "lookup": { "username": username, "slug": slug } }
     });
-    let resp: Value = http.post(GRAPHQL_URL)
+    let resp: Value = http
+        .post(GRAPHQL_URL)
         .header("Content-Type", "application/json")
         .json(&body)
-        .send().await.map_err(|e| e.to_string())?
-        .json().await.map_err(|e| e.to_string())?;
+        .send()
+        .await
+        .map_err(|e| e.to_string())?
+        .json()
+        .await
+        .map_err(|e| e.to_string())?;
     let cloud = &resp["data"]["cloudcast"];
-    if cloud.is_null() { return Ok(json!({ "loadType": "empty", "data": {} })); }
-    if let Some(reason) = cloud.get("restrictedReason").and_then(Value::as_str).filter(|s| !s.is_empty()) {
+    if cloud.is_null() {
+        return Ok(json!({ "loadType": "empty", "data": {} }));
+    }
+    if let Some(reason) = cloud
+        .get("restrictedReason")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+    {
         return Err(format!("mixcloud: restricted: {reason}"));
     }
     let stream = &cloud["streamInfo"];
-    let stream_url = stream.get("hlsUrl").or_else(|| stream.get("dashUrl")).or_else(|| stream.get("url"))
-        .and_then(Value::as_str).ok_or_else(|| "mixcloud: no stream url".to_string())?;
-    let title = cloud.get("name").and_then(Value::as_str).unwrap_or(&slug).to_string();
-    let author = cloud.pointer("/owner/displayName").or_else(|| cloud.pointer("/owner/username")).and_then(Value::as_str).unwrap_or(&username).to_string();
-    let duration = cloud.get("audioLength").and_then(Value::as_u64).unwrap_or(0) * 1000;
-    let picture = cloud.pointer("/picture/urlRoot").and_then(Value::as_str).map(|p| format!("{THUMB_BASE}{p}"));
+    let stream_url = stream
+        .get("hlsUrl")
+        .or_else(|| stream.get("dashUrl"))
+        .or_else(|| stream.get("url"))
+        .and_then(Value::as_str)
+        .ok_or_else(|| "mixcloud: no stream url".to_string())?;
+    let title = cloud
+        .get("name")
+        .and_then(Value::as_str)
+        .unwrap_or(&slug)
+        .to_string();
+    let author = cloud
+        .pointer("/owner/displayName")
+        .or_else(|| cloud.pointer("/owner/username"))
+        .and_then(Value::as_str)
+        .unwrap_or(&username)
+        .to_string();
+    let duration = cloud
+        .get("audioLength")
+        .and_then(Value::as_u64)
+        .unwrap_or(0)
+        * 1000;
+    let picture = cloud
+        .pointer("/picture/urlRoot")
+        .and_then(Value::as_str)
+        .map(|p| format!("{THUMB_BASE}{p}"));
     let uri = format!("https://www.mixcloud.com/{username}/{slug}/");
     Ok(json!({
         "loadType": "track",
@@ -65,9 +98,13 @@ pub async fn load_item(http: &reqwest::Client, identifier: &str) -> Result<Value
     }))
 }
 
-pub async fn open_stream(_http: &reqwest::Client, identifier: &str) -> Result<Value, String> {
-    let ext = if identifier.contains(".m3u8") { "m3u8" } else { "mp4" };
-    Ok(json!({ "url": identifier, "hint_ext": ext, "is_hls": ext == "m3u8" }))
+pub fn open_stream(_http: &reqwest::Client, identifier: &str) -> Value {
+    let ext = if identifier.contains(".m3u8") {
+        "m3u8"
+    } else {
+        "mp4"
+    };
+    json!({ "url": identifier, "hint_ext": ext, "is_hls": ext == "m3u8" })
 }
 
 #[cfg(test)]

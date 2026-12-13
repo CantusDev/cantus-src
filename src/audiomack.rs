@@ -61,13 +61,17 @@ fn signed_url(method: &str, base_url: &str, params: &[(&str, &str)]) -> Result<S
     let mut mac = Hmac::<Sha1>::new_from_slice(key.as_bytes()).map_err(|e| e.to_string())?;
     mac.update(base.as_bytes());
     let sig = base64::engine::general_purpose::STANDARD.encode(mac.finalize().into_bytes());
-    Ok(format!("{base_url}?{param_str}&oauth_signature={}", strict_encode(&sig)))
+    Ok(format!(
+        "{base_url}?{param_str}&oauth_signature={}",
+        strict_encode(&sig)
+    ))
 }
 
 fn map_track(item: &Value) -> Option<Value> {
-    let id = item["id"].as_str().map(str::to_string).or_else(|| {
-        item["id"].as_u64().map(|n| n.to_string())
-    })?;
+    let id = item["id"]
+        .as_str()
+        .map(str::to_string)
+        .or_else(|| item["id"].as_u64().map(|n| n.to_string()))?;
     let title = item["title"].as_str().unwrap_or("Unknown").to_string();
     let author = item["artist"]
         .as_str()
@@ -125,15 +129,16 @@ pub async fn load_item(http: &reqwest::Client, identifier: &str) -> Result<Value
             .json()
             .await
             .map_err(|e| e.to_string())?;
-        let tracks: Vec<Value> = resp["results"]
-            .as_array()
-            .map(|arr| {
-                arr.iter()
-                    .filter(|i| i["type"].as_str().is_some_and(|t| t.eq_ignore_ascii_case("song")))
-                    .filter_map(map_track)
-                    .collect()
-            })
-            .unwrap_or_default();
+        let tracks: Vec<Value> = resp["results"].as_array().map_or_default(|arr| {
+            arr.iter()
+                .filter(|i| {
+                    i["type"]
+                        .as_str()
+                        .is_some_and(|t| t.eq_ignore_ascii_case("song"))
+                })
+                .filter_map(map_track)
+                .collect()
+        });
         if tracks.is_empty() {
             return Ok(json!({ "loadType": "empty", "data": {} }));
         }
@@ -151,7 +156,14 @@ pub async fn load_item(http: &reqwest::Client, identifier: &str) -> Result<Value
             &format!("{API_BASE}/music/song/{}/{}", parts[0], parts[2]),
             &[("section", path)],
         )?;
-        let resp: Value = http.get(&url).send().await.map_err(|e| e.to_string())?.json().await.map_err(|e| e.to_string())?;
+        let resp: Value = http
+            .get(&url)
+            .send()
+            .await
+            .map_err(|e| e.to_string())?
+            .json()
+            .await
+            .map_err(|e| e.to_string())?;
         let Some(track) = map_track(&resp["results"]) else {
             return Ok(json!({ "loadType": "empty", "data": {} }));
         };
@@ -175,7 +187,9 @@ pub async fn open_stream(http: &reqwest::Client, identifier: &str) -> Result<Val
         .json()
         .await
         .map_err(|e| e.to_string())?;
-    let data = resp["results"].as_object().map_or(&resp, |_| &resp["results"]);
+    let data = resp["results"]
+        .as_object()
+        .map_or(&resp, |_| &resp["results"]);
     let stream_url = data["signedUrl"]
         .as_str()
         .or_else(|| data["signed_url"].as_str())
@@ -191,7 +205,12 @@ mod tests {
 
     #[test]
     fn signs_audiomack_request() {
-        let u = signed_url("GET", &format!("{API_BASE}/search"), &[("q", "hello world")]).unwrap();
+        let u = signed_url(
+            "GET",
+            &format!("{API_BASE}/search"),
+            &[("q", "hello world")],
+        )
+        .unwrap();
         assert!(u.contains("oauth_signature="));
         assert!(can_handle("admsearch:hello"));
     }

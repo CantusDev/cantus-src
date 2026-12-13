@@ -108,6 +108,10 @@ media_api_token = ""
 
 </details>
 
+`ytdlp` can also be enabled with `[plugins.cantus-src.sources] ytdlp = true`;
+keep it off while `cantus-yt` is installed. `applemusic` also accepts
+`countryCode`/`mediaAPIToken`, and `deezer` accepts `masterDecryptionKey`.
+
 ## Build
 
 ```bash

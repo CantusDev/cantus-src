@@ -13,9 +13,9 @@ use crate::pixeldrain;
 use crate::qobuz::{self, QobuzState};
 use crate::reddit;
 use crate::soundgasm;
-use crate::tiktok;
 use crate::spotify::{self, SpotifyState};
 use crate::tidal::{self, TidalState};
+use crate::tiktok;
 use crate::vkmusic::{self, VkMusicState};
 use crate::yandexmusic::{self, YandexMusicState};
 use crate::ytdlp::{self, YtdlpState};
@@ -146,14 +146,53 @@ pub async fn handle_load_item(
     s: &Sources<'_>,
     id: &str,
 ) -> Result<Value, String> {
-    if reddit::can_handle(id) { return reddit::load_item(http, id).await; }
-    if tiktok::can_handle(id) { return tiktok::load_item(http, id).await; }
-    if mixcloud::can_handle(id) { return mixcloud::load_item(http, id).await; }
-    if clypit::can_handle(id) { return clypit::load_item(http, id).await; }
-    if soundgasm::can_handle(id) { return soundgasm::load_item(http, id).await; }
-    if pixeldrain::can_handle(id) { return pixeldrain::load_item(http, id).await; }
-    if getyarn::can_handle(id) { return getyarn::load_item(http, id).await; }
-    if ocremix::can_handle(id) { return ocremix::load_item(http, id).await; }
+    eprintln!("DEBUG cantus-src: load_item id={id}");
+    let result = load_item_inner(http, s, id).await;
+    match &result {
+        Ok(value) => {
+            let load_type = value.get("loadType").and_then(Value::as_str).unwrap_or("-");
+            let mirror = value
+                .get("mirror")
+                .and_then(Value::as_array)
+                .map_or(0, Vec::len);
+            eprintln!(
+                "DEBUG cantus-src: load_item ok id={id} load_type={load_type} mirror={mirror}"
+            );
+        }
+        Err(error) => eprintln!("WARN cantus-src: load_item failed id={id} err={error}"),
+    }
+    result
+}
+
+async fn load_item_inner(
+    http: &reqwest::Client,
+    s: &Sources<'_>,
+    id: &str,
+) -> Result<Value, String> {
+    if reddit::can_handle(id) {
+        return reddit::load_item(http, id).await;
+    }
+    if tiktok::can_handle(id) {
+        return tiktok::load_item(http, id).await;
+    }
+    if mixcloud::can_handle(id) {
+        return mixcloud::load_item(http, id).await;
+    }
+    if clypit::can_handle(id) {
+        return clypit::load_item(http, id).await;
+    }
+    if soundgasm::can_handle(id) {
+        return soundgasm::load_item(http, id).await;
+    }
+    if pixeldrain::can_handle(id) {
+        return pixeldrain::load_item(http, id).await;
+    }
+    if getyarn::can_handle(id) {
+        return Ok(getyarn::load_item(http, id));
+    }
+    if ocremix::can_handle(id) {
+        return ocremix::load_item(http, id).await;
+    }
     if deezer::can_handle(id) {
         return deezer::load_item(http, id).await;
     }
@@ -161,12 +200,8 @@ pub async fn handle_load_item(
         return spotify::load_item(http, s.spotify.ok_or("spotify not initialized")?, id).await;
     }
     if applemusic::can_handle(id) {
-        return applemusic::load_item(
-            http,
-            s.applemusic.ok_or("applemusic not initialized")?,
-            id,
-        )
-        .await;
+        return applemusic::load_item(http, s.applemusic.ok_or("applemusic not initialized")?, id)
+            .await;
     }
     if tidal::can_handle(id) {
         return tidal::load_item(http, s.tidal.ok_or("tidal not initialized")?, id).await;
@@ -225,20 +260,27 @@ fn try_direct_or_mirror(
     }
 }
 
-pub async fn handle_open_stream(
+async fn try_builtin_stream(
     http: &reqwest::Client,
     s: &Sources<'_>,
     providers: &[String],
     params: &Value,
-) -> Result<Value, String> {
-    let id = params["identifier"].as_str().unwrap_or("");
-    let uri = params["uri"].as_str().unwrap_or("");
+    id: &str,
+    uri: &str,
+) -> Result<Option<Value>, String> {
     if flowerytts::can_handle(id) {
-        return flowerytts::open_stream(s.flowerytts.ok_or("flowerytts not initialized")?, id);
+        let st = s.flowerytts.ok_or("flowerytts not initialized")?;
+        return flowerytts::open_stream(st, id).map(Some);
     }
     if uri.contains("jiosaavn.com") {
         let st = s.jiosaavn.ok_or("jiosaavn not initialized")?;
-        return try_direct_or_mirror(jiosaavn::open_stream(http, st, id).await, providers, params, false);
+        return try_direct_or_mirror(
+            jiosaavn::open_stream(http, st, id).await,
+            providers,
+            params,
+            false,
+        )
+        .map(Some);
     }
     if uri.contains("music.yandex.") {
         let st = s.yandexmusic.ok_or("yandexmusic not initialized")?;
@@ -247,38 +289,126 @@ pub async fn handle_open_stream(
             providers,
             params,
             false,
-        );
+        )
+        .map(Some);
     }
     if uri.contains("vk.com/") || uri.contains("vk.ru/") {
         let st = s.vkmusic.ok_or("vkmusic not initialized")?;
-        return try_direct_or_mirror(vkmusic::open_stream(http, st, id).await, providers, params, false);
+        return try_direct_or_mirror(
+            vkmusic::open_stream(http, st, id).await,
+            providers,
+            params,
+            false,
+        )
+        .map(Some);
     }
     if uri.contains("qobuz.com/") {
         let st = s.qobuz.ok_or("qobuz not initialized")?;
-        return try_direct_or_mirror(qobuz::open_stream(http, st, id).await, providers, params, false);
+        return try_direct_or_mirror(
+            qobuz::open_stream(http, st, id).await,
+            providers,
+            params,
+            false,
+        )
+        .map(Some);
     }
     if uri.contains("audiomack.com/") {
-        return try_direct_or_mirror(audiomack::open_stream(http, id).await, providers, params, false);
+        return try_direct_or_mirror(
+            audiomack::open_stream(http, id).await,
+            providers,
+            params,
+            false,
+        )
+        .map(Some);
     }
     if uri.contains("gaana.com/") {
         let st = s.gaana.ok_or("gaana not initialized")?;
-        return try_direct_or_mirror(gaana::open_stream(http, st, id).await, providers, params, false);
+        return try_direct_or_mirror(
+            gaana::open_stream(http, st, id).await,
+            providers,
+            params,
+            false,
+        )
+        .map(Some);
     }
     if let Some(yt) = s.ytdlp
         && yt.enabled
         && (uri.contains("youtube.com/") || uri.contains("youtu.be/"))
     {
-        return ytdlp::open_stream(yt, id).await;
+        return ytdlp::open_stream(yt, id).await.map(Some);
     }
     let source_name = params["sourceName"].as_str().unwrap_or("");
-    if source_name == "reddit" || reddit::can_handle(id) || reddit::can_handle(uri) { return reddit::open_stream(http, id).await; }
-    if source_name == "tiktok" || tiktok::can_handle(id) || tiktok::can_handle(uri) { return tiktok::open_stream(http, id).await; }
-    if source_name == "mixcloud" || mixcloud::can_handle(uri) { return mixcloud::open_stream(http, id).await; }
-    if source_name == "clypit" || uri.contains("clyp.it/") { return clypit::open_stream(http, id).await; }
-    if source_name == "soundgasm" || uri.contains("soundgasm.net/") { return soundgasm::open_stream(http, id).await; }
-    if source_name == "pixeldrain" || uri.contains("pixeldrain.com/") { return pixeldrain::open_stream(http, id).await; }
-    if source_name == "getyarn" || uri.contains("getyarn.io/") { return getyarn::open_stream(http, id).await; }
-    if source_name == "ocremix" || uri.contains("ocremix.org/") { return ocremix::open_stream(http, id).await; }
+    if source_name == "reddit" || reddit::can_handle(id) || reddit::can_handle(uri) {
+        return Ok(Some(reddit::open_stream(http, id)));
+    }
+    if source_name == "tiktok" || tiktok::can_handle(id) || tiktok::can_handle(uri) {
+        return Ok(Some(tiktok::open_stream(http, id)));
+    }
+    if source_name == "mixcloud" || mixcloud::can_handle(uri) {
+        return Ok(Some(mixcloud::open_stream(http, id)));
+    }
+    if source_name == "clypit" || uri.contains("clyp.it/") {
+        return Ok(Some(clypit::open_stream(http, id)));
+    }
+    if source_name == "soundgasm" || uri.contains("soundgasm.net/") {
+        return Ok(Some(soundgasm::open_stream(http, id)));
+    }
+    if source_name == "pixeldrain" || uri.contains("pixeldrain.com/") {
+        return Ok(Some(pixeldrain::open_stream(http, id)));
+    }
+    if source_name == "getyarn" || uri.contains("getyarn.io/") {
+        return Ok(Some(getyarn::open_stream(http, id)));
+    }
+    if source_name == "ocremix" || uri.contains("ocremix.org/") {
+        return Ok(Some(ocremix::open_stream(http, id)));
+    }
+    Ok(None)
+}
+
+pub async fn handle_open_stream(
+    http: &reqwest::Client,
+    s: &Sources<'_>,
+    providers: &[String],
+    params: &Value,
+) -> Result<Value, String> {
+    let source_name = params["sourceName"].as_str().unwrap_or("");
+    let id = params["identifier"].as_str().unwrap_or("");
+    eprintln!("DEBUG cantus-src: open_stream source={source_name} id={id}");
+    let result = open_stream_inner(http, s, providers, params).await;
+    match &result {
+        Ok(value) => {
+            let hint = value.get("hint_ext").and_then(Value::as_str).unwrap_or("-");
+            let mirror = value
+                .get("mirror")
+                .and_then(Value::as_array)
+                .map_or(0, Vec::len);
+            eprintln!(
+                "DEBUG cantus-src: open_stream ok source={source_name} hint={hint} mirror={mirror}"
+            );
+        }
+        Err(error) => {
+            eprintln!("WARN cantus-src: open_stream failed source={source_name} err={error}");
+        }
+    }
+    result
+}
+
+async fn open_stream_inner(
+    http: &reqwest::Client,
+    s: &Sources<'_>,
+    providers: &[String],
+    params: &Value,
+) -> Result<Value, String> {
+    let id = params["identifier"].as_str().unwrap_or("");
+    let uri = params["uri"].as_str().unwrap_or("");
+    if let Some(value) = try_builtin_stream(http, s, providers, params, id, uri).await? {
+        return Ok(value);
+    }
+    let source_name = params["sourceName"].as_str().unwrap_or("");
+    let local_address = params
+        .get("routePlannerAddress")
+        .and_then(Value::as_str)
+        .and_then(|address| address.trim().parse::<std::net::IpAddr>().ok());
     let is_deezer = source_name == "deezer"
         || uri.contains("deezer.com")
         || (source_name.is_empty() && uri.is_empty() && id.chars().all(|c| c.is_ascii_digit()));
@@ -286,7 +416,7 @@ pub async fn handle_open_stream(
         let st = s.deezer.ok_or("deezer not initialized")?;
         if st.arl.is_some() && st.master_decryption_key.is_some() {
             return try_direct_or_mirror(
-                deezer::open_stream(http, st, id).await,
+                deezer::open_stream(http, st, id, local_address).await,
                 providers,
                 params,
                 true,
@@ -294,7 +424,7 @@ pub async fn handle_open_stream(
         }
         let q = mirror_queries(providers, params, true);
         return if q.is_empty() {
-            deezer::open_stream(http, st, id).await
+            deezer::open_stream(http, st, id, local_address).await
         } else {
             Ok(json!({ "mirror": q }))
         };
@@ -307,7 +437,9 @@ pub async fn handle_open_stream(
     let q = mirror_queries(providers, params, false);
     if mirror_only {
         return if q.is_empty() {
-            Err(format!("no direct stream or mirror providers configured for {source_name}:{id}"))
+            Err(format!(
+                "no direct stream or mirror providers configured for {source_name}:{id}"
+            ))
         } else {
             Ok(json!({ "mirror": q }))
         };

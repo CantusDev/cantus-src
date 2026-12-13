@@ -4,7 +4,8 @@ use des::cipher::{BlockDecryptMut, KeyInit, block_padding::Pkcs7};
 use serde_json::{Value, json};
 
 const SEARCH_API_BASE: &str = "https://www.jiosaavn.com/api.php?__call=search.getResults&_format=json&_marker=0&cc=in&includeMetaTags=1";
-const MEDIA_API_BASE: &str = "https://www.jiosaavn.com/api.php?__call=song.getDetails&cc=in&_marker=0&_format=json";
+const MEDIA_API_BASE: &str =
+    "https://www.jiosaavn.com/api.php?__call=song.getDetails&cc=in&_marker=0&_format=json";
 const METADATA_API_BASE: &str = "https://www.jiosaavn.com/api.php?__call=webapi.get&api_version=4&_format=json&_marker=0&ctx=web6dot0";
 const DEFAULT_SECRET_KEY: &str = "38346591";
 
@@ -64,11 +65,20 @@ fn map_track(song: &Value) -> Value {
     let duration_s = more["duration"]
         .as_str()
         .and_then(|s| s.parse::<u64>().ok())
-        .or_else(|| song["duration"].as_str().and_then(|s| s.parse::<u64>().ok()))
+        .or_else(|| {
+            song["duration"]
+                .as_str()
+                .and_then(|s| s.parse::<u64>().ok())
+        })
         .or_else(|| song["duration"].as_u64())
         .unwrap_or(0);
-    let uri = song["perma_url"].as_str().or_else(|| song["url"].as_str()).map(str::to_string);
-    let artwork = song["image"].as_str().map(|u| u.replace("150x150", "500x500"));
+    let uri = song["perma_url"]
+        .as_str()
+        .or_else(|| song["url"].as_str())
+        .map(str::to_string);
+    let artwork = song["image"]
+        .as_str()
+        .map(|u| u.replace("150x150", "500x500"));
 
     json!({
         "encoded": "",
@@ -118,8 +128,7 @@ pub async fn load_item(http: &reqwest::Client, identifier: &str) -> Result<Value
             .map_err(|e| e.to_string())?;
         let tracks: Vec<Value> = resp["results"]
             .as_array()
-            .map(|arr| arr.iter().map(map_track).collect())
-            .unwrap_or_default();
+            .map_or_default(|arr| arr.iter().map(map_track).collect());
         if tracks.is_empty() {
             return Ok(json!({ "loadType": "empty", "data": {} }));
         }
@@ -190,7 +199,9 @@ pub async fn open_stream(
         .as_str()
         .ok_or_else(|| "jiosaavn: missing encrypted_media_url".to_string())?;
     let mut url = decrypt_url(encrypted, &state.secret_key)?;
-    if track_data["320kbps"].as_str() == Some("true") || track_data["320kbps"].as_bool() == Some(true) {
+    if track_data["320kbps"].as_str() == Some("true")
+        || track_data["320kbps"].as_bool() == Some(true)
+    {
         url = url.replace("_96.mp4", "_320.mp4");
     }
     Ok(json!({ "url": url, "hint_ext": "mp4" }))

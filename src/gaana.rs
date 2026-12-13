@@ -109,12 +109,15 @@ pub async fn load_item(
             .append_pair("q", query.trim())
             .append_pair("limit", "10");
         let resp = get_json(http, url.as_str()).await?;
-        let data = if resp["data"].is_null() { &resp } else { &resp["data"] };
+        let data = if resp["data"].is_null() {
+            &resp
+        } else {
+            &resp["data"]
+        };
         let tracks: Vec<Value> = data
             .as_array()
             .or_else(|| data["tracks"].as_array())
-            .map(|arr| arr.iter().filter_map(map_track).collect())
-            .unwrap_or_default();
+            .map_or_default(|arr| arr.iter().filter_map(map_track).collect());
         if tracks.is_empty() {
             return Ok(json!({ "loadType": "empty", "data": {} }));
         }
@@ -131,7 +134,11 @@ pub async fn load_item(
     };
     if kind == "song" {
         let resp = get_json(http, &format!("{}/songs?seokey={seokey}", state.api_base)).await?;
-        let data = if resp["data"].is_null() { &resp } else { &resp["data"] };
+        let data = if resp["data"].is_null() {
+            &resp
+        } else {
+            &resp["data"]
+        };
         let Some(track) = map_track(data) else {
             return Ok(json!({ "loadType": "empty", "data": {} }));
         };
@@ -150,7 +157,11 @@ pub async fn open_stream(
         &format!("{}/stream/{identifier}?quality=high", state.api_base),
     )
     .await?;
-    let data = if resp["data"].is_null() { &resp } else { &resp["data"] };
+    let data = if resp["data"].is_null() {
+        &resp
+    } else {
+        &resp["data"]
+    };
     let url = data["url"]
         .as_str()
         .or_else(|| data["stream_url"].as_str())
@@ -165,7 +176,8 @@ mod tests {
 
     #[test]
     fn normalizes_api_url() {
-        let st = GaanaState::new(&json!({ "gaana": { "apiUrl": "https://gaanapi-wine.vercel.app/" } }));
+        let st =
+            GaanaState::new(&json!({ "gaana": { "apiUrl": "https://gaanapi-wine.vercel.app/" } }));
         assert_eq!(st.api_base, "https://gaanapi-wine.vercel.app/api");
         assert!(can_handle("gnsearch:tum hi ho"));
     }

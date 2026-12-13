@@ -1,8 +1,8 @@
-name = "cantussrc"
+name = "cantus-src"
+manifest_version = 1
 version = "0.1.0"
 author = "MJ"
 description = "Spotify and Deezer audio source plugin for Cantus"
-capabilities = ["source"]
 
 [runtime]
 kind = "ipc_process"

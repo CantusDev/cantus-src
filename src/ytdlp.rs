@@ -44,7 +44,10 @@ fn map_entry(entry: &Value) -> Value {
     let url = entry["webpage_url"]
         .as_str()
         .or_else(|| entry["url"].as_str())
-        .map_or_else(|| format!("https://www.youtube.com/watch?v={id}"), str::to_string);
+        .map_or_else(
+            || format!("https://www.youtube.com/watch?v={id}"),
+            str::to_string,
+        );
     json!({
         "encoded": "",
         "info": {
@@ -70,7 +73,14 @@ pub async fn load_item(state: &YtdlpState, identifier: &str) -> Result<Value, St
         |q| format!("ytsearch{}:{}", state.search_limit, q.trim()),
     );
     let output = Command::new(&state.path)
-        .args(["-q", "--no-warnings", "--flat-playlist", "--skip-download", "-J", &target])
+        .args([
+            "-q",
+            "--no-warnings",
+            "--flat-playlist",
+            "--skip-download",
+            "-J",
+            &target,
+        ])
         .output()
         .await
         .map_err(|e| format!("yt-dlp exec failed: {e}"))?;

@@ -61,8 +61,7 @@ fn map_track(audio: &Value) -> Option<Value> {
     let uri = audio["url"].as_str().map(str::to_string);
     let artists: Vec<&str> = audio["artists"]
         .as_array()
-        .map(|arr| arr.iter().filter_map(|a| a["name"].as_str()).collect())
-        .unwrap_or_default();
+        .map_or_default(|arr| arr.iter().filter_map(|a| a["name"].as_str()).collect());
     let author = if artists.is_empty() {
         "Unknown".to_string()
     } else {
@@ -70,7 +69,12 @@ fn map_track(audio: &Value) -> Option<Value> {
     };
     let artwork_url = audio["album"]["cover"].as_str().map_or_else(
         || "https://tidal.com/_nuxt/img/logos.d8ce10b.jpg".to_string(),
-        |c| format!("https://resources.tidal.com/images/{}/1280x1280.jpg", c.replace('-', "/")),
+        |c| {
+            format!(
+                "https://resources.tidal.com/images/{}/1280x1280.jpg",
+                c.replace('-', "/")
+            )
+        },
     );
     let isrc = audio["isrc"].as_str().map(str::to_string);
     Some(json!({
@@ -112,8 +116,8 @@ pub async fn load_item(
     identifier: &str,
 ) -> Result<Value, String> {
     if let Some(query) = identifier.strip_prefix("tdsearch:") {
-        let mut url = reqwest::Url::parse(&format!("{PUBLIC_API_BASE}/search"))
-            .map_err(|e| e.to_string())?;
+        let mut url =
+            reqwest::Url::parse(&format!("{PUBLIC_API_BASE}/search")).map_err(|e| e.to_string())?;
         url.query_pairs_mut()
             .append_pair("query", query.trim())
             .append_pair("offset", "0")
@@ -122,8 +126,7 @@ pub async fn load_item(
         let json = get_json(http, state, url.as_str()).await?;
         let tracks: Vec<Value> = json["tracks"]["items"]
             .as_array()
-            .map(|arr| arr.iter().filter_map(map_track).collect())
-            .unwrap_or_default();
+            .map_or_default(|arr| arr.iter().filter_map(map_track).collect());
         if tracks.is_empty() {
             return Ok(json!({ "loadType": "empty", "data": {} }));
         }
@@ -149,7 +152,10 @@ pub async fn load_item(
 
     match kind {
         "track" => {
-            let url = format!("{PUBLIC_API_BASE}/tracks/{id}?countryCode={}", state.country_code);
+            let url = format!(
+                "{PUBLIC_API_BASE}/tracks/{id}?countryCode={}",
+                state.country_code
+            );
             let json = get_json(http, state, &url).await?;
             Ok(map_track(&json).map_or_else(
                 || json!({ "loadType": "empty", "data": {} }),
@@ -165,8 +171,7 @@ pub async fn load_item(
             let json = get_json(http, state, &url).await?;
             let tracks: Vec<Value> = json["items"]
                 .as_array()
-                .map(|arr| arr.iter().filter_map(map_track).collect())
-                .unwrap_or_default();
+                .map_or_default(|arr| arr.iter().filter_map(map_track).collect());
             if tracks.is_empty() {
                 return Ok(json!({ "loadType": "empty", "data": {} }));
             }
@@ -183,20 +188,21 @@ pub async fn load_item(
     }
 }
 
-async fn load_mix(http: &reqwest::Client, state: &TidalState, mix_id: &str) -> Result<Value, String> {
+async fn load_mix(
+    http: &reqwest::Client,
+    state: &TidalState,
+    mix_id: &str,
+) -> Result<Value, String> {
     let url = format!(
         "{PUBLIC_API_BASE}/mixes/{mix_id}/items?countryCode={}&limit=100",
         state.country_code
     );
     let json = get_json(http, state, &url).await?;
-    let tracks: Vec<Value> = json["items"]
-        .as_array()
-        .map(|arr| {
-            arr.iter()
-                .filter_map(|item| map_track(&item["item"]))
-                .collect()
-        })
-        .unwrap_or_default();
+    let tracks: Vec<Value> = json["items"].as_array().map_or_default(|arr| {
+        arr.iter()
+            .filter_map(|item| map_track(&item["item"]))
+            .collect()
+    });
     if tracks.is_empty() {
         return Ok(json!({ "loadType": "empty", "data": {} }));
     }

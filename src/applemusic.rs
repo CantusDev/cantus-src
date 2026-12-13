@@ -126,8 +126,7 @@ fn parse_jwt_token(jwt: &str) -> Result<(String, String, u64), String> {
         .decode(payload_b64)
         .or_else(|_| base64::engine::general_purpose::URL_SAFE.decode(payload_b64))
         .map_err(|e| format!("applemusic: JWT decode failed: {e}"))?;
-    let payload: Value =
-        serde_json::from_slice(&payload_bytes).map_err(|e| e.to_string())?;
+    let payload: Value = serde_json::from_slice(&payload_bytes).map_err(|e| e.to_string())?;
     let origin = payload["root_https_origin"][0]
         .as_str()
         .unwrap_or("https://music.apple.com")
@@ -284,8 +283,7 @@ pub async fn load_item(
             .map_err(|e| e.to_string())?;
         let tracks: Vec<Value> = resp["results"]["songs"]["data"]
             .as_array()
-            .map(|arr| arr.iter().map(map_track).collect())
-            .unwrap_or_default();
+            .map_or_default(|arr| arr.iter().map(map_track).collect());
         if tracks.is_empty() {
             return Ok(json!({ "loadType": "empty", "data": {} }));
         }
@@ -315,8 +313,7 @@ pub async fn load_item(
         "artist" => {
             let tracks: Vec<Value> = data
                 .as_array()
-                .map(|arr| arr.iter().map(map_track).collect())
-                .unwrap_or_default();
+                .map_or_default(|arr| arr.iter().map(map_track).collect());
             Ok(json!({
                 "loadType": "playlist",
                 "data": {
@@ -334,8 +331,7 @@ pub async fn load_item(
                 .to_string();
             let tracks: Vec<Value> = item["relationships"]["tracks"]["data"]
                 .as_array()
-                .map(|arr| arr.iter().map(map_track).collect())
-                .unwrap_or_default();
+                .map_or_default(|arr| arr.iter().map(map_track).collect());
             Ok(json!({
                 "loadType": "playlist",
                 "data": {
@@ -356,11 +352,17 @@ mod tests {
     #[test]
     fn parses_apple_music_urls() {
         assert_eq!(
-            parse_url("https://music.apple.com/us/album/starboy/1440871397?i=1440871401", "us"),
+            parse_url(
+                "https://music.apple.com/us/album/starboy/1440871397?i=1440871401",
+                "us"
+            ),
             Some(("us".into(), "song", "1440871401".into()))
         );
         assert_eq!(
-            parse_url("https://music.apple.com/id/playlist/top-100/pl.u-1234", "us"),
+            parse_url(
+                "https://music.apple.com/id/playlist/top-100/pl.u-1234",
+                "us"
+            ),
             Some(("id".into(), "playlist", "pl.u-1234".into()))
         );
         assert!(can_handle("amsearch:yoasobi"));

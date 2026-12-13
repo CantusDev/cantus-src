@@ -29,9 +29,11 @@ fn parse_url(identifier: &str) -> Option<(&'static str, String, Option<String>)>
     let path = path.split('?').next().unwrap_or(path);
     let parts: Vec<&str> = path.split('/').filter(|s| !s.is_empty()).collect();
     match parts.as_slice() {
-        ["users", user, "playlists", kind_id, ..] => {
-            Some(("user_playlist", (*user).to_string(), Some((*kind_id).to_string())))
-        }
+        ["users", user, "playlists", kind_id, ..] => Some((
+            "user_playlist",
+            (*user).to_string(),
+            Some((*kind_id).to_string()),
+        )),
         ["playlists", uuid, ..] => Some(("playlist_uuid", (*uuid).to_string(), None)),
         ["album", _, "track", track_id, ..] | ["track", track_id, ..] => {
             Some(("track", (*track_id).to_string(), None))
@@ -51,8 +53,7 @@ fn map_track(track: &Value) -> Option<Value> {
     let title = track["title"].as_str().unwrap_or("Unknown").to_string();
     let artists: Vec<&str> = track["artists"]
         .as_array()
-        .map(|arr| arr.iter().filter_map(|a| a["name"].as_str()).collect())
-        .unwrap_or_default();
+        .map_or_default(|arr| arr.iter().filter_map(|a| a["name"].as_str()).collect());
     let author = if artists.is_empty() {
         "Unknown".to_string()
     } else {
@@ -102,27 +103,33 @@ async fn get_json(
     resp.json().await.map_err(|e| e.to_string())
 }
 
+async fn search_item(
+    http: &reqwest::Client,
+    state: &YandexMusicState,
+    query: &str,
+) -> Result<Value, String> {
+    let mut url = reqwest::Url::parse(&format!("{API_BASE}/search")).map_err(|e| e.to_string())?;
+    url.query_pairs_mut()
+        .append_pair("text", query.trim())
+        .append_pair("type", "track")
+        .append_pair("page", "0");
+    let resp = get_json(http, state, url.as_str()).await?;
+    let tracks: Vec<Value> = resp["result"]["tracks"]["results"]
+        .as_array()
+        .map_or_default(|arr| arr.iter().filter_map(map_track).collect());
+    if tracks.is_empty() {
+        return Ok(json!({ "loadType": "empty", "data": {} }));
+    }
+    Ok(json!({ "loadType": "search", "data": tracks }))
+}
+
 pub async fn load_item(
     http: &reqwest::Client,
     state: &YandexMusicState,
     identifier: &str,
 ) -> Result<Value, String> {
     if let Some(query) = identifier.strip_prefix("ymsearch:") {
-        let mut url = reqwest::Url::parse(&format!("{API_BASE}/search"))
-            .map_err(|e| e.to_string())?;
-        url.query_pairs_mut()
-            .append_pair("text", query.trim())
-            .append_pair("type", "track")
-            .append_pair("page", "0");
-        let resp = get_json(http, state, url.as_str()).await?;
-        let tracks: Vec<Value> = resp["result"]["tracks"]["results"]
-            .as_array()
-            .map(|arr| arr.iter().filter_map(map_track).collect())
-            .unwrap_or_default();
-        if tracks.is_empty() {
-            return Ok(json!({ "loadType": "empty", "data": {} }));
-        }
-        return Ok(json!({ "loadType": "search", "data": tracks }));
+        return search_item(http, state, query).await;
     }
 
     if let Some(track_id) = identifier.strip_prefix("ymrec:") {
@@ -130,8 +137,7 @@ pub async fn load_item(
         let resp = get_json(http, state, &url).await?;
         let tracks: Vec<Value> = resp["result"]["similarTracks"]
             .as_array()
-            .map(|arr| arr.iter().filter_map(map_track).collect())
-            .unwrap_or_default();
+            .map_or_default(|arr| arr.iter().filter_map(map_track).collect());
         if tracks.is_empty() {
             return Ok(json!({ "loadType": "empty", "data": {} }));
         }
@@ -173,33 +179,29 @@ pub async fn load_item(
     }
 
     let tracks: Vec<Value> = match kind {
-        "album" => result["volumes"]
-            .as_array()
-            .map(|vols| {
-                vols.iter()
-                    .filter_map(|v| v.as_array())
-                    .flatten()
-                    .filter_map(map_track)
-                    .collect()
-            })
-            .unwrap_or_default(),
+        "album" => result["volumes"].as_array().map_or_default(|vols| {
+            vols.iter()
+                .filter_map(|v| v.as_array())
+                .flatten()
+                .filter_map(map_track)
+                .collect()
+        }),
         "artist" => result["tracks"]
             .as_array()
-            .map(|arr| arr.iter().filter_map(map_track).collect())
-            .unwrap_or_default(),
-        _ => result["tracks"]
-            .as_array()
-            .map(|arr| {
-                arr.iter()
-                    .filter_map(|item| map_track(&item["track"]))
-                    .collect()
-            })
-            .unwrap_or_default(),
+            .map_or_default(|arr| arr.iter().filter_map(map_track).collect()),
+        _ => result["tracks"].as_array().map_or_default(|arr| {
+            arr.iter()
+                .filter_map(|item| map_track(&item["track"]))
+                .collect()
+        }),
     };
     if tracks.is_empty() {
         return Ok(json!({ "loadType": "empty", "data": {} }));
     }
-    let name = result["title"].as_str().unwrap_or("Yandex Music").to_string();
+    let name = result["title"]
+        .as_str()
+        .unwrap_or("Yandex Music")
+        .to_string();
     Ok(json!({
         "loadType": "playlist",
         "data": {
@@ -245,7 +247,11 @@ pub async fn open_stream(
     let path = xml["path"].as_str().ok_or("yandexmusic: missing path")?;
     let ts = xml["ts"].as_str().ok_or("yandexmusic: missing ts")?;
     let s = xml["s"].as_str().ok_or("yandexmusic: missing s")?;
-    let sign_input = format!("XGRlBW9FXlekgbPrRHuSiA{}{}", path.trim_start_matches('/'), s);
+    let sign_input = format!(
+        "XGRlBW9FXlekgbPrRHuSiA{}{}",
+        path.trim_start_matches('/'),
+        s
+    );
     let sign = format!("{:x}", Md5::digest(sign_input.as_bytes()));
     let direct_url = format!("https://{host}/get-mp3/{sign}/{ts}{path}");
     Ok(json!({ "url": direct_url, "hint_ext": "mp3" }))

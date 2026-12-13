@@ -2,8 +2,7 @@ use serde_json::{Value, json};
 
 const API_BASE: &str = "https://api.vk.com/method";
 const API_VERSION: &str = "5.199";
-const VK_USER_AGENT: &str =
-    "KateMobileAndroid/56 lite-460 (Android 4.4.2; SDK 19; x86; unknown Android SDK built for x86; en)";
+const VK_USER_AGENT: &str = "KateMobileAndroid/56 lite-460 (Android 4.4.2; SDK 19; x86; unknown Android SDK built for x86; en)";
 
 pub struct VkMusicState {
     pub user_token: Option<String>,
@@ -94,7 +93,8 @@ async fn call_vk(
         .user_token
         .as_deref()
         .ok_or_else(|| "vkmusic: userToken not configured".to_string())?;
-    let mut url = reqwest::Url::parse(&format!("{API_BASE}/{method}")).map_err(|e| e.to_string())?;
+    let mut url =
+        reqwest::Url::parse(&format!("{API_BASE}/{method}")).map_err(|e| e.to_string())?;
     {
         let mut q = url.query_pairs_mut();
         q.append_pair("access_token", token)
@@ -118,21 +118,34 @@ async fn call_vk(
     Ok(resp["response"].clone())
 }
 
+async fn search_item(
+    http: &reqwest::Client,
+    state: &VkMusicState,
+    query: &str,
+) -> Result<Value, String> {
+    let resp = call_vk(
+        http,
+        state,
+        "audio.search",
+        &[("q", query.trim()), ("count", "20")],
+    )
+    .await?;
+    let tracks: Vec<Value> = resp["items"]
+        .as_array()
+        .map_or_default(|arr| arr.iter().filter_map(map_track).collect());
+    if tracks.is_empty() {
+        return Ok(json!({ "loadType": "empty", "data": {} }));
+    }
+    Ok(json!({ "loadType": "search", "data": tracks }))
+}
+
 pub async fn load_item(
     http: &reqwest::Client,
     state: &VkMusicState,
     identifier: &str,
 ) -> Result<Value, String> {
     if let Some(query) = identifier.strip_prefix("vksearch:") {
-        let resp = call_vk(http, state, "audio.search", &[("q", query.trim()), ("count", "20")]).await?;
-        let tracks: Vec<Value> = resp["items"]
-            .as_array()
-            .map(|arr| arr.iter().filter_map(map_track).collect())
-            .unwrap_or_default();
-        if tracks.is_empty() {
-            return Ok(json!({ "loadType": "empty", "data": {} }));
-        }
-        return Ok(json!({ "loadType": "search", "data": tracks }));
+        return search_item(http, state, query).await;
     }
 
     if let Some(audio_id) = identifier.strip_prefix("vkrec:") {
@@ -145,8 +158,7 @@ pub async fn load_item(
         .await?;
         let tracks: Vec<Value> = resp["items"]
             .as_array()
-            .map(|arr| arr.iter().filter_map(map_track).collect())
-            .unwrap_or_default();
+            .map_or_default(|arr| arr.iter().filter_map(map_track).collect());
         if tracks.is_empty() {
             return Ok(json!({ "loadType": "empty", "data": {} }));
         }
@@ -181,8 +193,7 @@ pub async fn load_item(
             .await?;
             let tracks: Vec<Value> = resp["items"]
                 .as_array()
-                .map(|arr| arr.iter().filter_map(map_track).collect())
-                .unwrap_or_default();
+                .map_or_default(|arr| arr.iter().filter_map(map_track).collect());
             if tracks.is_empty() {
                 return Ok(json!({ "loadType": "empty", "data": {} }));
             }
@@ -200,15 +211,18 @@ pub async fn load_item(
             if parts.len() < 2 {
                 return Ok(json!({ "loadType": "empty", "data": {} }));
             }
-            let mut params = vec![("owner_id", parts[0]), ("album_id", parts[1]), ("count", "100")];
+            let mut params = vec![
+                ("owner_id", parts[0]),
+                ("album_id", parts[1]),
+                ("count", "100"),
+            ];
             if let Some(key) = parts.get(2) {
                 params.push(("access_key", key));
             }
             let resp = call_vk(http, state, "audio.get", &params).await?;
             let tracks: Vec<Value> = resp["items"]
                 .as_array()
-                .map(|arr| arr.iter().filter_map(map_track).collect())
-                .unwrap_or_default();
+                .map_or_default(|arr| arr.iter().filter_map(map_track).collect());
             if tracks.is_empty() {
                 return Ok(json!({ "loadType": "empty", "data": {} }));
             }

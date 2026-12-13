@@ -7,11 +7,21 @@ use tokio::sync::Mutex;
 
 const API_BASE: &str = "https://api.deezer.com";
 
+type SessionCache = Mutex<
+    Option<(
+        Option<std::net::IpAddr>,
+        reqwest::Client,
+        String,
+        String,
+        u64,
+    )>,
+>;
+
 pub struct DeezerState {
     pub arl: Option<String>,
     pub master_decryption_key: Option<String>,
     pub formats: Vec<String>,
-    pub(crate) session_cache: Mutex<Option<(reqwest::Client, String, String, u64)>>,
+    pub(crate) session_cache: SessionCache,
 }
 
 impl DeezerState {
@@ -112,71 +122,84 @@ fn map_track(t: &Value) -> Value {
 
 async fn load_prefix(http: &reqwest::Client, identifier: &str) -> Option<Result<Value, String>> {
     if let Some(query) = identifier.strip_prefix("dzsearch:") {
-        return Some(async {
-            let resp: Value = http
-                .get(format!("{API_BASE}/search"))
-                .query(&[("q", query.trim())])
-                .send()
-                .await
-                .map_err(|e| e.to_string())?
-                .json()
-                .await
-                .map_err(|e| e.to_string())?;
-            let tracks: Vec<Value> = resp["data"]
-                .as_array()
-                .map(|arr| arr.iter().map(map_track).collect())
-                .unwrap_or_default();
-            if tracks.is_empty() {
-                return Ok(json!({ "loadType": "empty", "data": {} }));
+        return Some(
+            async {
+                let resp: Value = http
+                    .get(format!("{API_BASE}/search"))
+                    .query(&[("q", query.trim())])
+                    .send()
+                    .await
+                    .map_err(|e| e.to_string())?
+                    .json()
+                    .await
+                    .map_err(|e| e.to_string())?;
+                let tracks: Vec<Value> = resp["data"]
+                    .as_array()
+                    .map_or_default(|arr| arr.iter().map(map_track).collect());
+                if tracks.is_empty() {
+                    return Ok(json!({ "loadType": "empty", "data": {} }));
+                }
+                Ok(json!({ "loadType": "search", "data": tracks }))
             }
-            Ok(json!({ "loadType": "search", "data": tracks }))
-        }.await);
+            .await,
+        );
     }
 
     if let Some(isrc) = identifier.strip_prefix("dzisrc:") {
-        return Some(async {
-            let resp: Value = http
-                .get(format!("{API_BASE}/track/isrc:{}", isrc.trim().trim_matches('"')))
-                .send()
-                .await
-                .map_err(|e| e.to_string())?
-                .json()
-                .await
-                .map_err(|e| e.to_string())?;
-            if resp.get("error").is_some() {
-                return Ok(json!({ "loadType": "empty", "data": {} }));
+        return Some(
+            async {
+                let resp: Value = http
+                    .get(format!(
+                        "{API_BASE}/track/isrc:{}",
+                        isrc.trim().trim_matches('"')
+                    ))
+                    .send()
+                    .await
+                    .map_err(|e| e.to_string())?
+                    .json()
+                    .await
+                    .map_err(|e| e.to_string())?;
+                if resp.get("error").is_some() {
+                    return Ok(json!({ "loadType": "empty", "data": {} }));
+                }
+                Ok(json!({ "loadType": "track", "data": map_track(&resp) }))
             }
-            Ok(json!({ "loadType": "track", "data": map_track(&resp) }))
-        }.await);
+            .await,
+        );
     }
 
     if let Some(rec) = identifier.strip_prefix("dzrec:") {
-        return Some(async {
-            let artist_id = rec.trim().strip_prefix("artist=").unwrap_or_else(|| rec.trim());
-            let resp: Value = http
-                .get(format!("{API_BASE}/artist/{artist_id}/radio"))
-                .send()
-                .await
-                .map_err(|e| e.to_string())?
-                .json()
-                .await
-                .map_err(|e| e.to_string())?;
-            let tracks: Vec<Value> = resp["data"]
-                .as_array()
-                .map(|arr| arr.iter().map(map_track).collect())
-                .unwrap_or_default();
-            if tracks.is_empty() {
-                return Ok(json!({ "loadType": "empty", "data": {} }));
-            }
-            Ok(json!({
-                "loadType": "playlist",
-                "data": {
-                    "info": { "name": "Deezer Recommendations", "selectedTrack": -1 },
-                    "pluginInfo": {},
-                    "tracks": tracks
+        return Some(
+            async {
+                let artist_id = rec
+                    .trim()
+                    .strip_prefix("artist=")
+                    .unwrap_or_else(|| rec.trim());
+                let resp: Value = http
+                    .get(format!("{API_BASE}/artist/{artist_id}/radio"))
+                    .send()
+                    .await
+                    .map_err(|e| e.to_string())?
+                    .json()
+                    .await
+                    .map_err(|e| e.to_string())?;
+                let tracks: Vec<Value> = resp["data"]
+                    .as_array()
+                    .map_or_default(|arr| arr.iter().map(map_track).collect());
+                if tracks.is_empty() {
+                    return Ok(json!({ "loadType": "empty", "data": {} }));
                 }
-            }))
-        }.await);
+                Ok(json!({
+                    "loadType": "playlist",
+                    "data": {
+                        "info": { "name": "Deezer Recommendations", "selectedTrack": -1 },
+                        "pluginInfo": {},
+                        "tracks": tracks
+                    }
+                }))
+            }
+            .await,
+        );
     }
 
     None
@@ -192,7 +215,11 @@ pub async fn load_item(http: &reqwest::Client, identifier: &str) -> Result<Value
             .redirect(reqwest::redirect::Policy::none())
             .build()
             .map_err(|e| e.to_string())?;
-        let resp = no_redir.get(identifier).send().await.map_err(|e| e.to_string())?;
+        let resp = no_redir
+            .get(identifier)
+            .send()
+            .await
+            .map_err(|e| e.to_string())?;
         resp.headers()
             .get("location")
             .and_then(|v| v.to_str().ok())
@@ -228,8 +255,7 @@ pub async fn load_item(http: &reqwest::Client, identifier: &str) -> Result<Value
         "artist" => {
             let tracks: Vec<Value> = resp["data"]
                 .as_array()
-                .map(|arr| arr.iter().map(map_track).collect())
-                .unwrap_or_default();
+                .map_or_default(|arr| arr.iter().map(map_track).collect());
             Ok(json!({
                 "loadType": "playlist",
                 "data": {
@@ -243,8 +269,7 @@ pub async fn load_item(http: &reqwest::Client, identifier: &str) -> Result<Value
             let name = resp["title"].as_str().unwrap_or("Deezer").to_string();
             let tracks: Vec<Value> = resp["tracks"]["data"]
                 .as_array()
-                .map(|arr| arr.iter().map(map_track).collect())
-                .unwrap_or_default();
+                .map_or_default(|arr| arr.iter().map(map_track).collect());
             Ok(json!({
                 "loadType": "playlist",
                 "data": {

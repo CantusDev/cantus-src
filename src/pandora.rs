@@ -128,8 +128,7 @@ pub async fn load_item(
             .map_err(|e| e.to_string())?;
         let tracks: Vec<Value> = resp["annotations"]
             .as_object()
-            .map(|map| map.values().filter_map(map_track).collect())
-            .unwrap_or_default();
+            .map_or_default(|map| map.values().filter_map(map_track).collect());
         if tracks.is_empty() {
             return Ok(json!({ "loadType": "empty", "data": {} }));
         }

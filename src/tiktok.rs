@@ -11,28 +11,39 @@ pub fn can_handle(identifier: &str) -> bool {
 }
 
 fn random_digits(len: usize) -> String {
-    let mut n = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_nanos();
+    let mut n = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
     let mut out = String::with_capacity(len);
     let chars: Vec<char> = "0123456789".chars().collect();
     for _ in 0..len {
-        n = n.wrapping_mul(6364136223846793005).wrapping_add(1);
+        n = n.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
         out.push(chars[(n as usize) % chars.len()]);
     }
     out
 }
 fn random_hex(len: usize) -> String {
-    let mut n = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_nanos();
+    let mut n = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
     let mut out = String::with_capacity(len);
     let chars: Vec<char> = "0123456789abcdef".chars().collect();
     for _ in 0..len {
-        n = n.wrapping_mul(2862933555777941757).wrapping_add(3037000493);
+        n = n
+            .wrapping_mul(2_862_933_555_777_941_757)
+            .wrapping_add(3_037_000_493);
         out.push(chars[(n as usize) % chars.len()]);
     }
     out
 }
 
 fn build_feed_url(video_id: &str) -> String {
-    let now_ms = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis();
+    let now_ms = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis();
     let mut q = vec![
         ("aweme_id", video_id.to_string()),
         ("version_name", "1.1.9".into()),
@@ -71,14 +82,27 @@ fn build_feed_url(video_id: &str) -> String {
     let device_id = random_digits(16);
     q.push(("device_id", device_id.clone()));
     q.push(("iid", device_id));
-    let qs: String = q.into_iter().map(|(k,v)| format!("{k}={}", urlenc(&v))).collect::<Vec<_>>().join("&");
+    let qs: String = q
+        .into_iter()
+        .map(|(k, v)| format!("{k}={}", urlenc(&v)))
+        .collect::<Vec<_>>()
+        .join("&");
     format!("{FEED_URL}?{qs}")
 }
 
 fn urlenc(s: &str) -> String {
     let mut out = String::new();
     for b in s.bytes() {
-        match b { b'A'..=b'Z'|b'a'..=b'z'|b'0'..=b'9'|b'-'|b'_'|b'.'|b'~' => out.push(b as char), _ => out.push_str(&format!("%{b:02X}")) }
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(char::from(b));
+            }
+            _ => {
+                out.push('%');
+                out.push(char::from(b"0123456789ABCDEF"[usize::from(b >> 4)]));
+                out.push(char::from(b"0123456789ABCDEF"[usize::from(b & 0xF)]));
+            }
+        }
     }
     out
 }
@@ -86,49 +110,122 @@ fn urlenc(s: &str) -> String {
 fn extract_video_id(input: &str) -> Option<String> {
     // direct id
     let t = input.trim();
-    if t.chars().all(|c| c.is_ascii_digit()) && t.len() >= 10 { return Some(t.to_string()); }
+    if t.chars().all(|c| c.is_ascii_digit()) && t.len() >= 10 {
+        return Some(t.to_string());
+    }
     for marker in ["/video/", "/photo/", "/v/", "item_id=", "shareId="] {
         if let Some(rest) = input.split(marker).nth(1) {
-            let id: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
-            if id.len() >= 10 { return Some(id); }
+            let id: String = rest.chars().take_while(char::is_ascii_digit).collect();
+            if id.len() >= 10 {
+                return Some(id);
+            }
         }
     }
     // fallback: first 17-21 digit run
     let mut cur = String::new();
     let mut best = String::new();
     for ch in input.chars() {
-        if ch.is_ascii_digit() { cur.push(ch); } else { if cur.len() > best.len() { best = cur.clone(); } cur.clear(); }
+        if ch.is_ascii_digit() {
+            cur.push(ch);
+        } else {
+            if cur.len() > best.len() {
+                best.clone_from(&cur);
+            }
+            cur.clear();
+        }
     }
-    if cur.len() > best.len() { best = cur; }
+    if cur.len() > best.len() {
+        best = cur;
+    }
     if best.len() >= 15 { Some(best) } else { None }
 }
 
 async fn resolve_url(http: &reqwest::Client, url: &str) -> String {
     let mut u = url.replace("https://vm.", "https://vt.");
-    let resp = http.get(&u)
+    let resp = http
+        .get(&u)
         .header(reqwest::header::USER_AGENT, BROWSER_UA)
-        .header(reqwest::header::ACCEPT, "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
-        .send().await;
-    if let Ok(r) = resp { u = r.url().to_string().split('?').next().unwrap_or(&u).to_string(); }
+        .header(
+            reqwest::header::ACCEPT,
+            "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+        )
+        .send()
+        .await;
+    if let Ok(r) = resp {
+        u = r.url().as_ref().split('?').next().unwrap_or(&u).to_string();
+    }
     u
 }
 
 fn pick_url(arr: Option<&Vec<Value>>) -> Option<String> {
-    arr?.iter().filter_map(Value::as_str).find(|s| s.starts_with("http")).map(str::to_string)
+    arr?.iter()
+        .filter_map(Value::as_str)
+        .find(|s| s.starts_with("http"))
+        .map(str::to_string)
 }
 
 fn build_track(content: &Value, page_url: &str) -> Option<Value> {
-    let id = content.get("aweme_id").and_then(Value::as_str).unwrap_or_default().to_string();
-    let desc = content.get("desc").and_then(Value::as_str).unwrap_or("TikTok video").to_string();
-    let author = content.pointer("/author/unique_id").or_else(|| content.pointer("/author/nickname")).and_then(Value::as_str).unwrap_or("TikTok").to_string();
-    let duration = content.pointer("/video/duration").and_then(Value::as_u64).unwrap_or(0);
-    let duration_ms = if duration > 1000 { duration } else { duration * 1000 };
-    let cover = pick_url(content.pointer("/video/cover/url_list").and_then(Value::as_array))
-        .or_else(|| pick_url(content.pointer("/video/origin_cover/url_list").and_then(Value::as_array)));
-    let play = pick_url(content.pointer("/video/play_addr/url_list").and_then(Value::as_array))
-        .or_else(|| pick_url(content.pointer("/video/download_addr/url_list").and_then(Value::as_array)))
-        .or_else(|| pick_url(content.pointer("/music/play_url/url_list").and_then(Value::as_array)))?;
-    let uri = if page_url.is_empty() { format!("https://www.tiktok.com/@{author}/video/{id}") } else { page_url.to_string() };
+    let id = content
+        .get("aweme_id")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string();
+    let desc = content
+        .get("desc")
+        .and_then(Value::as_str)
+        .unwrap_or("TikTok video")
+        .to_string();
+    let author = content
+        .pointer("/author/unique_id")
+        .or_else(|| content.pointer("/author/nickname"))
+        .and_then(Value::as_str)
+        .unwrap_or("TikTok")
+        .to_string();
+    let duration = content
+        .pointer("/video/duration")
+        .and_then(Value::as_u64)
+        .unwrap_or(0);
+    let duration_ms = if duration > 1000 {
+        duration
+    } else {
+        duration * 1000
+    };
+    let cover = pick_url(
+        content
+            .pointer("/video/cover/url_list")
+            .and_then(Value::as_array),
+    )
+    .or_else(|| {
+        pick_url(
+            content
+                .pointer("/video/origin_cover/url_list")
+                .and_then(Value::as_array),
+        )
+    });
+    let play = pick_url(
+        content
+            .pointer("/video/play_addr/url_list")
+            .and_then(Value::as_array),
+    )
+    .or_else(|| {
+        pick_url(
+            content
+                .pointer("/video/download_addr/url_list")
+                .and_then(Value::as_array),
+        )
+    })
+    .or_else(|| {
+        pick_url(
+            content
+                .pointer("/music/play_url/url_list")
+                .and_then(Value::as_array),
+        )
+    })?;
+    let uri = if page_url.is_empty() {
+        format!("https://www.tiktok.com/@{author}/video/{id}")
+    } else {
+        page_url.to_string()
+    };
     Some(json!({
         "loadType":"track",
         "data":{
@@ -151,14 +248,29 @@ fn build_track(content: &Value, page_url: &str) -> Option<Value> {
     }))
 }
 
-async fn load_via_feed(http: &reqwest::Client, video_id: &str, page_url: &str) -> Result<Value, String> {
+async fn load_via_feed(
+    http: &reqwest::Client,
+    video_id: &str,
+    page_url: &str,
+) -> Result<Value, String> {
     let url = build_feed_url(video_id);
-    let resp: Value = http.get(&url)
+    let resp: Value = http
+        .get(&url)
         .header(reqwest::header::USER_AGENT, UA)
-        .send().await.map_err(|e| e.to_string())?
-        .json().await.map_err(|e| e.to_string())?;
-    let list = resp.get("aweme_list").and_then(Value::as_array).ok_or_else(|| "tiktok: empty aweme_list".to_string())?;
-    let content = list.iter().find(|v| v.get("aweme_id").and_then(Value::as_str) == Some(video_id)).or_else(|| list.first())
+        .send()
+        .await
+        .map_err(|e| e.to_string())?
+        .json()
+        .await
+        .map_err(|e| e.to_string())?;
+    let list = resp
+        .get("aweme_list")
+        .and_then(Value::as_array)
+        .ok_or_else(|| "tiktok: empty aweme_list".to_string())?;
+    let content = list
+        .iter()
+        .find(|v| v.get("aweme_id").and_then(Value::as_str) == Some(video_id))
+        .or_else(|| list.first())
         .ok_or_else(|| "tiktok: video not found in feed".to_string())?;
     build_track(content, page_url).ok_or_else(|| "tiktok: missing playable url".to_string())
 }
@@ -168,7 +280,8 @@ pub async fn load_item(http: &reqwest::Client, identifier: &str) -> Result<Value
     if url.contains("vm.tiktok.com/") || url.contains("vt.tiktok.com/") || url.contains("/t/") {
         url = resolve_url(http, &url).await;
     }
-    let video_id = extract_video_id(&url).ok_or_else(|| "tiktok: could not extract video id".to_string())?;
+    let video_id =
+        extract_video_id(&url).ok_or_else(|| "tiktok: could not extract video id".to_string())?;
 
     // v1: official feed API
     if let Ok(v) = load_via_feed(http, &video_id, &url).await {
@@ -177,16 +290,20 @@ pub async fn load_item(http: &reqwest::Client, identifier: &str) -> Result<Value
     Err("tiktok: could not resolve media (feed API failed; page-scrape blocked in this environment)".into())
 }
 
-pub async fn open_stream(_http: &reqwest::Client, identifier: &str) -> Result<Value, String> {
-    let ext = if identifier.contains(".mp3") || identifier.contains("music") { "mp3" } else { "mp4" };
-    Ok(json!({
+pub fn open_stream(_http: &reqwest::Client, identifier: &str) -> Value {
+    let ext = if identifier.contains(".mp3") || identifier.contains("music") {
+        "mp3"
+    } else {
+        "mp4"
+    };
+    json!({
         "url": identifier,
         "hint_ext": ext,
         "headers": {
             "User-Agent": UA,
             "Referer": "https://www.tiktok.com/"
         }
-    }))
+    })
 }
 
 #[cfg(test)]
@@ -199,6 +316,9 @@ mod tests {
     }
     #[test]
     fn extracts_id() {
-        assert_eq!(extract_video_id("https://www.tiktok.com/@u/video/1234567890123456789?x=1").as_deref(), Some("1234567890123456789"));
+        assert_eq!(
+            extract_video_id("https://www.tiktok.com/@u/video/1234567890123456789?x=1").as_deref(),
+            Some("1234567890123456789")
+        );
     }
 }

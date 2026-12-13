@@ -35,6 +35,15 @@ fn parse_lrc_lines(synced: &str) -> Vec<Value> {
     out
 }
 
+fn has_lyrics(item: &Value) -> bool {
+    item["plainLyrics"]
+        .as_str()
+        .is_some_and(|s| !s.trim().is_empty())
+        || item["syncedLyrics"]
+            .as_str()
+            .is_some_and(|s| !s.trim().is_empty())
+}
+
 pub async fn load_lyrics(http: &reqwest::Client, params: &Value) -> Result<Value, String> {
     let title = params["title"].as_str().unwrap_or("").trim();
     if title.is_empty() {
@@ -52,15 +61,17 @@ pub async fn load_lyrics(http: &reqwest::Client, params: &Value) -> Result<Value
         return Ok(Value::Null);
     }
     let items: Value = resp.json().await.map_err(|e| e.to_string())?;
-    let Some(first) = items.as_array().and_then(|arr| arr.first()) else {
+    let Some(item) = items
+        .as_array()
+        .and_then(|arr| arr.iter().find(|item| has_lyrics(item)))
+    else {
         return Ok(Value::Null);
     };
 
-    let plain = first["plainLyrics"].as_str().map(str::to_string);
-    let lines = first["syncedLyrics"]
+    let plain = item["plainLyrics"].as_str().map(str::to_string);
+    let lines = item["syncedLyrics"]
         .as_str()
-        .map(parse_lrc_lines)
-        .unwrap_or_default();
+        .map_or_default(parse_lrc_lines);
 
     if plain.is_none() && lines.is_empty() {
         return Ok(Value::Null);
@@ -78,6 +89,19 @@ pub async fn load_lyrics(http: &reqwest::Client, params: &Value) -> Result<Value
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn skips_instrumental_results_without_lyrics() {
+        let items = json!([
+            { "instrumental": true, "plainLyrics": null, "syncedLyrics": null },
+            { "instrumental": false, "plainLyrics": "la la", "syncedLyrics": null }
+        ]);
+        let picked = items
+            .as_array()
+            .and_then(|arr| arr.iter().find(|item| has_lyrics(item)))
+            .unwrap();
+        assert_eq!(picked["plainLyrics"], "la la");
+    }
 
     #[test]
     fn parses_lrc_timestamps_and_lines() {
