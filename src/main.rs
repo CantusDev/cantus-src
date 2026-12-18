@@ -334,15 +334,53 @@ mod tests {
         ];
         let params = json!({ "title": "Idol", "author": "YOASOBI", "isrc": "JPP-3023-00157" });
         assert_eq!(
-            mirror_queries(&providers, &params, true),
+            mirror_queries(&providers, &params, "deezer"),
             vec!["ytmsearch:\"JPP302300157\"", "ytsearch:Idol YOASOBI"]
         );
         assert_eq!(
             mirror_queries(
                 &providers,
                 &json!({ "title": "Idol", "author": "YOASOBI", "isrc": "" }),
-                false
+                "jiosaavn"
             ),
+            vec!["ytsearch:Idol YOASOBI"]
+        );
+    }
+
+    #[test]
+    fn mirror_queries_skip_the_current_source() {
+        let providers = vec![
+            "admsearch:%QUERY%".into(),
+            "ytmsearch:\"%ISRC%\"".into(),
+            "ytsearch:%QUERY%".into(),
+        ];
+        let params = json!({ "title": "Idol", "author": "YOASOBI", "isrc": "JPP-3023-00157" });
+        assert_eq!(
+            mirror_queries(&providers, &params, "audiomack"),
+            vec!["ytmsearch:\"JPP302300157\"", "ytsearch:Idol YOASOBI"]
+        );
+        assert_eq!(
+            mirror_queries(&providers, &params, "deezer"),
+            vec![
+                "admsearch:Idol YOASOBI",
+                "ytmsearch:\"JPP302300157\"",
+                "ytsearch:Idol YOASOBI"
+            ]
+        );
+    }
+
+    #[test]
+    fn mirror_queries_skip_mirror_only_sources() {
+        let providers = vec![
+            "tdsearch:%QUERY%".into(),
+            "pdsearch:%QUERY%".into(),
+            "sprec:%QUERY%".into(),
+            "amsearch:%QUERY%".into(),
+            "ytsearch:%QUERY%".into(),
+        ];
+        let params = json!({ "title": "Idol", "author": "YOASOBI", "isrc": "" });
+        assert_eq!(
+            mirror_queries(&providers, &params, "jiosaavn"),
             vec!["ytsearch:Idol YOASOBI"]
         );
     }

@@ -43,7 +43,37 @@ pub fn parse_providers(config: &Value) -> Vec<String> {
         .unwrap_or_else(default_providers)
 }
 
-pub fn mirror_queries(providers: &[String], params: &Value, is_deezer: bool) -> Vec<String> {
+fn provider_matches_source(source_name: &str, identifier: &str) -> bool {
+    match source_name {
+        "applemusic" => applemusic::can_handle(identifier),
+        "audiomack" => audiomack::can_handle(identifier),
+        "deezer" => deezer::can_handle(identifier),
+        "flowery-tts" => flowerytts::can_handle(identifier),
+        "gaana" => gaana::can_handle(identifier),
+        "jiosaavn" => jiosaavn::can_handle(identifier),
+        "pandora" => pandora::can_handle(identifier),
+        "qobuz" => qobuz::can_handle(identifier),
+        "spotify" => spotify::can_handle(identifier),
+        "tidal" => tidal::can_handle(identifier),
+        "vkmusic" => vkmusic::can_handle(identifier),
+        "yandexmusic" => yandexmusic::can_handle(identifier),
+        "youtube" => {
+            identifier.starts_with("ytsearch:")
+                || identifier.contains("youtube.com/")
+                || identifier.contains("youtu.be/")
+        }
+        _ => false,
+    }
+}
+
+fn is_mirror_only_provider(identifier: &str) -> bool {
+    provider_matches_source("applemusic", identifier)
+        || provider_matches_source("pandora", identifier)
+        || provider_matches_source("spotify", identifier)
+        || provider_matches_source("tidal", identifier)
+}
+
+pub fn mirror_queries(providers: &[String], params: &Value, source_name: &str) -> Vec<String> {
     let title = params["title"].as_str().unwrap_or("");
     let author = params["author"].as_str().unwrap_or("");
     let isrc = params["isrc"].as_str().unwrap_or("").replace('-', "");
@@ -52,23 +82,18 @@ pub fn mirror_queries(providers: &[String], params: &Value, is_deezer: bool) -> 
     providers
         .iter()
         .filter_map(|tpl| {
-            if tpl.starts_with("spsearch:") || tpl.starts_with("amsearch:") {
-                return None;
-            }
-            if is_deezer
-                && (tpl.starts_with("dzsearch:")
-                    || tpl.starts_with("dzisrc:")
-                    || tpl.starts_with("dzrec:"))
-            {
-                return None;
-            }
             if tpl.contains("%ISRC%") && isrc.is_empty() {
                 return None;
             }
             if tpl.contains("%QUERY%") && query.is_empty() {
                 return None;
             }
-            Some(tpl.replace("%ISRC%", &isrc).replace("%QUERY%", &query))
+            let expanded = tpl.replace("%ISRC%", &isrc).replace("%QUERY%", &query);
+            if provider_matches_source(source_name, &expanded) || is_mirror_only_provider(&expanded)
+            {
+                return None;
+            }
+            Some(expanded)
         })
         .collect()
 }
@@ -247,12 +272,12 @@ fn try_direct_or_mirror(
     direct: Result<Value, String>,
     providers: &[String],
     params: &Value,
-    is_deezer: bool,
+    source_name: &str,
 ) -> Result<Value, String> {
     if let Ok(v) = direct {
         return Ok(v);
     }
-    let q = mirror_queries(providers, params, is_deezer);
+    let q = mirror_queries(providers, params, source_name);
     if q.is_empty() {
         direct
     } else {
@@ -278,7 +303,7 @@ async fn try_builtin_stream(
             jiosaavn::open_stream(http, st, id).await,
             providers,
             params,
-            false,
+            "jiosaavn",
         )
         .map(Some);
     }
@@ -288,7 +313,7 @@ async fn try_builtin_stream(
             yandexmusic::open_stream(http, st, id).await,
             providers,
             params,
-            false,
+            "yandexmusic",
         )
         .map(Some);
     }
@@ -298,7 +323,7 @@ async fn try_builtin_stream(
             vkmusic::open_stream(http, st, id).await,
             providers,
             params,
-            false,
+            "vkmusic",
         )
         .map(Some);
     }
@@ -308,7 +333,7 @@ async fn try_builtin_stream(
             qobuz::open_stream(http, st, id).await,
             providers,
             params,
-            false,
+            "qobuz",
         )
         .map(Some);
     }
@@ -317,7 +342,7 @@ async fn try_builtin_stream(
             audiomack::open_stream(http, id).await,
             providers,
             params,
-            false,
+            "audiomack",
         )
         .map(Some);
     }
@@ -327,7 +352,7 @@ async fn try_builtin_stream(
             gaana::open_stream(http, st, id).await,
             providers,
             params,
-            false,
+            "gaana",
         )
         .map(Some);
     }
@@ -419,10 +444,10 @@ async fn open_stream_inner(
                 deezer::open_stream(http, st, id, local_address).await,
                 providers,
                 params,
-                true,
+                "deezer",
             );
         }
-        let q = mirror_queries(providers, params, true);
+        let q = mirror_queries(providers, params, "deezer");
         return if q.is_empty() {
             deezer::open_stream(http, st, id, local_address).await
         } else {
@@ -434,7 +459,7 @@ async fn open_stream_inner(
     let mirror_only = matches!(source_name, "applemusic" | "tidal" | "pandora" | "spotify")
         || applemusic::can_handle(id)
         || applemusic::can_handle(uri);
-    let q = mirror_queries(providers, params, false);
+    let q = mirror_queries(providers, params, source_name);
     if mirror_only {
         return if q.is_empty() {
             Err(format!(

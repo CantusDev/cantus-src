@@ -29,7 +29,7 @@
 | **Yandex Music** | `ymsearch:`, `ymrec:`, `music.yandex.*` | Requires `accessToken`; direct stream with `providers` fallback |
 | **VK Music** | `vksearch:`, `vkrec:`, `vk.com/`, `vk.ru/` | Requires `userToken`; direct stream with `providers` fallback |
 | **Qobuz** | `qbsearch:`, `qbisrc:`, `qbrec:`, `qobuz.com/` | Optional `userOauthToken`, `appId`, `appSecret` with `providers` fallback |
-| **Audiomack** | `amksearch:`, `audiomack.com/` | 0-config direct stream with `providers` fallback |
+| **Audiomack** | `admsearch:`, `audiomack.com/` | 0-config direct stream with `providers` fallback |
 | **Gaana** | `gnsearch:`, `gaana.com/` | Optional `apiUrl` with `providers` fallback |
 | **Pandora** | `pdsearch:`, `pandora.com/` | Optional `remoteTokenUrl` or `authToken` + `csrfToken`, playback via `providers` |
 | **yt-dlp** | `ytsearch:`, `youtube.com/`, `youtu.be/` | Disabled by default (`ytdlp.enabled = true`) |
