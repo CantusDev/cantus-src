@@ -320,9 +320,17 @@ async fn write_response(stdout: &Mutex<tokio::io::Stdout>, response: &RpcRespons
 
 #[cfg(test)]
 mod tests {
-    use super::dispatch::mirror_queries;
+    use super::dispatch::{default_providers, mirror_queries};
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn default_providers_match_lavasrc() {
+        assert_eq!(
+            default_providers(),
+            vec!["ytsearch:\"%ISRC%\"", "ytsearch:%QUERY%"]
+        );
+    }
 
     #[test]
     fn builds_mirror_queries_skipping_empty_isrc_and_loops() {

@@ -22,12 +22,7 @@ use crate::ytdlp::{self, YtdlpState};
 use serde_json::{Value, json};
 
 pub fn default_providers() -> Vec<String> {
-    vec![
-        "ytmsearch:\"%ISRC%\"".into(),
-        "ytmsearch:%QUERY%".into(),
-        "ytsearch:%QUERY%".into(),
-        "scsearch:%QUERY%".into(),
-    ]
+    vec!["ytsearch:\"%ISRC%\"".into(), "ytsearch:%QUERY%".into()]
 }
 
 pub fn parse_providers(config: &Value) -> Vec<String> {
