@@ -5,6 +5,7 @@ use tokio::sync::Mutex;
 const DEFAULT_API_URL: &str = "http://140.245.249.138:8081";
 const DEFAULT_TOKEN_URL: &str = "http://140.245.249.138:8082/api/token";
 const SPOTIFY_API_BASE: &str = "https://api.spotify.com/v1";
+const SPOTIFY_CLIENT_API_BASE: &str = "https://spclient.wg.spotify.com/";
 
 pub struct SpotifyState {
     pub api_url: String,
@@ -77,6 +78,22 @@ pub fn can_handle(identifier: &str) -> bool {
         || identifier.starts_with("sprec:")
         || identifier.contains("open.spotify.com/")
         || identifier.contains("spotify.link/")
+}
+
+fn parse_mix_query(query: &str) -> Option<(&str, &str)> {
+    let (_, rest) = query.split_once("mix:")?;
+    let (seed_type, seed) = rest.split_once(':')?;
+    if !matches!(seed_type, "album" | "artist" | "track" | "isrc") {
+        return None;
+    }
+    let seed = seed
+        .split(|c: char| !(c.is_ascii_alphanumeric() || c == '-' || c == '_'))
+        .next()
+        .unwrap_or("");
+    if seed.is_empty() {
+        return None;
+    }
+    Some((seed_type, seed))
 }
 
 fn parse_artists(item: &Value) -> String {
@@ -180,6 +197,93 @@ async fn search_item(
     Ok(json!({ "loadType": "search", "data": tracks }))
 }
 
+async fn isrc_to_track_id(
+    http: &reqwest::Client,
+    state: &SpotifyState,
+    isrc: &str,
+) -> Result<Option<String>, String> {
+    let resp: Value = http
+        .get(format!("{}/api/search", state.api_url))
+        .query(&[("q", format!("isrc:{isrc}"))])
+        .send()
+        .await
+        .map_err(|e| e.to_string())?
+        .json()
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok(resp["items"]
+        .as_array()
+        .and_then(|items| items.first())
+        .and_then(|item| item["id"].as_str())
+        .map(str::to_string))
+}
+
+async fn load_mix(
+    http: &reqwest::Client,
+    state: &SpotifyState,
+    seed_type: &str,
+    seed: &str,
+) -> Result<Value, String> {
+    let (seed_type, seed) = if seed_type == "isrc" {
+        let Some(track_id) = isrc_to_track_id(http, state, seed).await? else {
+            return Ok(json!({ "loadType": "empty", "data": {} }));
+        };
+        ("track", track_id)
+    } else {
+        (seed_type, seed.to_string())
+    };
+
+    let token = state.access_token(http).await?;
+    let resp: Value = http
+        .get(format!(
+            "{SPOTIFY_CLIENT_API_BASE}inspiredby-mix/v2/seed_to_playlist/spotify:{seed_type}:{seed}?response-format=json"
+        ))
+        .bearer_auth(&token)
+        .send()
+        .await
+        .map_err(|e| e.to_string())?
+        .json()
+        .await
+        .map_err(|e| e.to_string())?;
+    let Some(playlist_id) = resp["mediaItems"]
+        .as_array()
+        .and_then(|items| items.first())
+        .and_then(|item| item["uri"].as_str())
+        .and_then(|uri| uri.split(':').nth(2))
+        .filter(|id| !id.is_empty())
+    else {
+        return Ok(json!({ "loadType": "empty", "data": {} }));
+    };
+
+    let resp: Value = http
+        .get(format!("{}/api/resolve", state.api_url))
+        .query(&[(
+            "url",
+            format!("https://open.spotify.com/playlist/{playlist_id}"),
+        )])
+        .send()
+        .await
+        .map_err(|e| e.to_string())?
+        .json()
+        .await
+        .map_err(|e| e.to_string())?;
+    let tracks: Vec<Value> = resp["items"]
+        .as_array()
+        .map_or_default(|arr| arr.iter().map(map_pulselink_item).collect());
+    if tracks.is_empty() {
+        return Ok(json!({ "loadType": "empty", "data": {} }));
+    }
+    let name = resp["name"].as_str().unwrap_or("Spotify Mix").to_string();
+    Ok(json!({
+        "loadType": "playlist",
+        "data": {
+            "info": { "name": name, "selectedTrack": -1 },
+            "pluginInfo": {},
+            "tracks": tracks
+        }
+    }))
+}
+
 pub async fn load_item(
     http: &reqwest::Client,
     state: &SpotifyState,
@@ -190,12 +294,13 @@ pub async fn load_item(
     }
 
     if let Some(query) = identifier.strip_prefix("sprec:") {
+        let query = query.trim();
+        if let Some((seed_type, seed)) = parse_mix_query(query) {
+            return load_mix(http, state, seed_type, seed).await;
+        }
         let token = state.access_token(http).await?;
         let resp: Value = http
-            .get(format!(
-                "{SPOTIFY_API_BASE}/recommendations?{}",
-                query.trim()
-            ))
+            .get(format!("{SPOTIFY_API_BASE}/recommendations?{}", query))
             .bearer_auth(&token)
             .send()
             .await
@@ -317,5 +422,24 @@ mod tests {
         assert_eq!(mapped["info"]["author"], "YOASOBI");
         assert_eq!(mapped["info"]["sourceName"], "spotify");
         assert!(can_handle("spsearch:yoasobi"));
+    }
+
+    #[test]
+    fn parses_mix_queries() {
+        assert_eq!(
+            parse_mix_query("mix:track:4PTG3Z6ehGkBFwjybzWkR8?si=abc"),
+            Some(("track", "4PTG3Z6ehGkBFwjybzWkR8"))
+        );
+        assert_eq!(
+            parse_mix_query("mix:album:4aawyAB9vmqN3uQ7FjRGTy"),
+            Some(("album", "4aawyAB9vmqN3uQ7FjRGTy"))
+        );
+        assert_eq!(
+            parse_mix_query("mix:isrc:US-ABC-12-34567"),
+            Some(("isrc", "US-ABC-12-34567"))
+        );
+        assert_eq!(parse_mix_query("mix:playlist:abc"), None);
+        assert_eq!(parse_mix_query("mix:track:"), None);
+        assert_eq!(parse_mix_query("seed_tracks=abc"), None);
     }
 }
