@@ -300,7 +300,7 @@ pub async fn load_item(
         }
         let token = state.access_token(http).await?;
         let resp: Value = http
-            .get(format!("{SPOTIFY_API_BASE}/recommendations?{}", query))
+            .get(format!("{SPOTIFY_API_BASE}/recommendations?{query}"))
             .bearer_auth(&token)
             .send()
             .await
